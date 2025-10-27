@@ -1,0 +1,10 @@
+          : '<p class="attachment-empty">ì²¨ë? ?ë£Œ ?†ìŒ</p>';
+
+        const reportDisabled = isOngoing ? "disabled" : "";
+        const recommendDisabled = isOngoing ? "disabled" : "";
+        const recommendBtn = state.user
+          ? `<button type="button" class="recommend-btn" data-auction-id="${item.auctionId}" ${recommendDisabled}>ì¶”ì²œ?˜ê¸°</button>`
+          : "";
+        const reportBtn = `<button type="button" class="report-bid-btn" data-auction-id="${item.auctionId}" data-target-nickname="${encodeURIComponent(
+          item.sellerNickname || ""
+        )}" ${reportDisabled}>? ê³ ?˜ê¸°</button>`;

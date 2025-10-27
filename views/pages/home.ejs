@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ko">
+  <head>
+    <%- include("../partials/head", { title: "UniBid 플랫폼 소개" }) %>
+  </head>
+  <body data-page="home">
+    <%- include("../partials/hero", {
+      page: "home",
+      heroTitle: "UniBid",
+      heroSubtitle: "익명 경매를 통한 학습자료 거래 허브",
+    }) %>
+    <div id="notification" class="notification" hidden></div>
+    <main class="container home-grid">
+      <section class="panel" id="home-auth-panel">
+        <div class="panel-header">
+          <h2>계정 빠른 액션</h2>
+        </div>
+        <div class="panel-grid">
+          <form id="login-form" class="card" method="post" action="/user/login">
+            <h3 data-i18n="account.login.title">로그인</h3>
+            <label>
+              <span data-i18n="account.login.student">학번</span>
+              <input type="text" name="studentId" required />
+            </label>
+            <label>
+              <span data-i18n="account.login.password">비밀번호</span>
+              <input type="password" name="password" required />
+            </label>
+            <button type="submit" data-i18n="account.login.submit">로그인</button>
+          </form>
+
+          <form id="signup-form" class="card" method="post" action="/user/signup">
+            <h3 data-i18n="account.signup.title">회원가입</h3>
+            <label>
+              <span data-i18n="account.signup.student">학번</span>
+              <input type="text" name="studentId" required />
+            </label>
+            <label>
+              <span data-i18n="account.signup.email">이메일</span>
+              <input type="email" name="email" required />
+            </label>
+            <label>
+              <span data-i18n="account.signup.realName">실명</span>
+              <input type="text" name="realName" required />
+            </label>
+            <label>
+              <span data-i18n="account.signup.password">비밀번호</span>
+              <input type="password" name="password" required minlength="6" />
+            </label>
+            <button type="submit" data-i18n="account.signup.submit">회원가입</button>
+          </form>
+        </div>
+      </section>
+    </main>
+    <%- include("../partials/footer") %>
+    <%- include("../partials/scripts", { user }) %>
+  </body>
+</html>

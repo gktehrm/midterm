@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="ko">
+  <head>
+    <%- include("../partials/head", { title: "계정 관리 | UniBid" }) %>
+  </head>
+  <body data-page="account">
+    <%- include("../partials/hero", { page: "account" }) %>
+    <div id="notification" class="notification" hidden></div>
+    <main class="container">
+      <section class="panel" id="account-panel">
+        <div class="panel-header">
+          <h2 data-i18n="account.title">사용자 계정</h2>
+        </div>
+        <div class="panel-grid">
+          <!-- 회원가입 폼은 홈 탭에서 이용하세요 -->
+          <!-- 로그인 폼을 홈 탭으로 이동 -->
+        </div>
+
+        <div class="card" id="profile-card">
+          <div class="card-header">
+            <h3 data-i18n="account.profile.title">내 정보</h3>
+            <div class="card-actions">
+              <button type="button" id="refresh-profile" data-i18n="common.refresh">새로고침</button>
+              <button type="button" id="logout-btn" data-i18n="account.logout">로그아웃</button>
+            </div>
+          </div>
+          <dl id="profile-info" class="info-list">
+            <dt>상태</dt>
+            <dd>로그인 필요</dd>
+          </dl>
+          <form id="nickname-form" class="inline-form">
+            <label>
+              닉네임
+              <input type="text" name="nickname" id="nickname-input" required minlength="4" />
+            </label>
+            <div class="inline-actions">
+              <button type="submit" data-i18n="account.profile.update">변경</button>
+              <button type="button" id="suggest-nickname" data-i18n="account.profile.suggest">
+                추천
+              </button>
+            </div>
+          </form>
+          <form id="studentid-form" class="inline-form" style="margin-top: 0.5rem;">
+            <label>
+              학번
+              <input type="text" name="studentId" id="studentid-input" required minlength="3" />
+            </label>
+            <div class="inline-actions">
+              <button type="submit">변경</button>
+            </div>
+          </form>
+          <form id="email-form" class="inline-form" style="margin-top: 0.5rem;">
+            <label>
+              이메일
+              <input type="email" name="email" id="email-input" required />
+            </label>
+            <div class="inline-actions">
+              <button type="submit">변경</button>
+            </div>
+          </form>
+          <form id="realname-form" class="inline-form" style="margin-top: 0.5rem;">
+            <label>
+              실명
+              <input type="text" name="realName" id="realname-input" required minlength="2" />
+            </label>
+            <div class="inline-actions">
+              <button type="submit">변경</button>
+            </div>
+          </form>
+          <form id="password-form" class="inline-form" style="margin-top: 0.75rem;">
+            <label>
+              현재 비밀번호
+              <input type="password" name="currentPassword" required minlength="6" />
+            </label>
+            <label>
+              새 비밀번호
+              <input type="password" name="newPassword" required minlength="6" />
+            </label>
+            <div class="inline-actions">
+              <button type="submit">비밀번호 변경</button>
+            </div>
+            <p id="password-status" class="form-status" hidden></p>
+          </form>
+        </div>
+
+        <div class="card" id="settings-card">
+          <div class="card-header">
+            <h3 data-i18n="settings.title">환경 설정</h3>
+            <div class="card-actions">
+              <button type="button" id="reload-settings" data-i18n="settings.refresh">새로고침</button>
+              <button type="button" id="reset-settings" data-i18n="settings.reset">초기화</button>
+            </div>
+          </div>
+          <form id="settings-form" class="settings-grid">
+            <label>
+              <span data-i18n="settings.theme">테마</span>
+              <select name="theme">
+                <option value="light" data-i18n="settings.theme.light">라이트</option>
+                <option value="dark" data-i18n="settings.theme.dark">다크</option>
+                <option value="system" data-i18n="settings.theme.system">시스템</option>
+              </select>
+            </label>
+            <label>
+              <span data-i18n="settings.language">언어</span>
+                <select name="language" disabled hidden>
+                <option value="ko" data-i18n="settings.language.ko">한국어</option>
+                <option value="en" data-i18n="settings.language.en">English</option>
+              </select>
+            </label>
+            <label>
+              <span data-i18n="settings.timezone">타임존</span>
+              <input type="text" name="timezone" placeholder="예: Asia/Seoul" />
+            </label>
+            <label>
+              <span data-i18n="settings.accent">버튼 색상</span>
+              <input type="color" name="accentColor" value="#2563eb" />
+            </label>
+            <p id="settings-status" class="settings-status" hidden></p>
+            <div class="form-actions">
+              <button type="submit" data-i18n="settings.save">저장</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card" id="wallet-card">
+          <div class="card-header">
+            <h3>충전</h3>
+          </div>
+          <form id="wallet-charge-form" class="inline-form">
+            <label>
+              금액 (KRW)
+              <input type="number" min="1000" step="1000" name="amount" placeholder="예: 10000" />
+            </label>
+            <div class="inline-actions">
+              <button type="button" class="wallet-charge-btn" data-method="KAKAO_CARD">신용카드</button>
+              <button type="button" class="wallet-charge-btn" data-method="NAVER_PAY">네이버페이</button>
+            </div>
+            <p id="wallet-status" class="form-status" hidden></p>
+          </form>
+        </div>
+        <div class="card" id="wallet-history-card">
+          <div class="card-header">
+            <h3>지갑 내역(충전/지출/수익)</h3>
+            <div class="card-actions">
+              <button type="button" id="refresh-wallet-history">조회</button>
+            </div>
+          </div>
+          <div id="wallet-history" class="card empty">
+            <p>지갑 내역이 없습니다.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" id="dashboard-chart-section">
+        <div class="panel-header">
+          <h2 data-i18n="dashboard.activity">활동 요약</h2>
+          <div class="panel-actions">
+            <button type="button" id="refresh-dashboard" data-i18n="common.refresh">새로고침</button>
+          </div>
+        </div>
+        <div class="card dashboard-chart-card">
+          <small style="color: var(--color-muted);">최근 30일 기준</small>
+          <canvas id="dashboardChartCanvas" height="300" aria-label="30일 사용자 활동 그래프" role="img"></canvas>
+          <div id="dashboard-chart" class="dashboard-chart-fallback empty" hidden>
+            <p data-i18n="dashboard.activity.empty">데이터를 불러오는 중입니다.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" id="watchlist-section">
+        <div class="panel-header">
+          <h2 data-i18n="watchlist.title">관심 경매</h2>
+          <div class="panel-actions">
+            <button type="button" id="refresh-watchlist" data-i18n="common.refresh">새로고침</button>
+          </div>
+        </div>
+        <div id="watchlist" class="card-grid empty">
+          <p>관심 목록이 비어있습니다.</p>
+        </div>
+      </section>
+
+      <section class="panel" id="recent-viewed-section">
+        <div class="panel-header">
+          <h2>최근 본 족보</h2>
+        </div>
+        <div id="recent-viewed" class="card-grid empty">
+          <p>최근 본 항목이 없습니다.</p>
+        </div>
+      </section>
+
+      <section class="panel" id="report-panel">
+        <div class="panel-header">
+          <h2 data-i18n="report.title">신고 및 감사 요청</h2>
+          <div class="panel-actions">
+            <button type="button" id="toggle-report-form-btn">신고하기</button>
+          </div>
+        </div>
+        <form id="report-form" class="card" hidden>
+          <label>
+            신고 유형
+            <select name="category">
+              <option value="USER_CONDUCT">사용자 행위 위반</option>
+              <option value="CONTENT">콘텐츠 문제</option>
+              <option value="FRAUD">사기 · 거래 위반</option>
+              <option value="OTHER">기타</option>
+            </select>
+          </label>
+          <label>
+            대상 닉네임 (선택)
+            <input type="text" name="targetNickname" placeholder="예: SwiftFox123" />
+          </label>
+          <label>
+            경매 ID (선택)
+            <input type="text" name="auctionId" placeholder="관련 경매 Mongo ID" />
+          </label>
+          <label>상세 내용<textarea name="description" rows="4" required></textarea></label>
+          <p class="form-hint">닉네임 또는 경매 ID 중 하나 이상을 입력해 주세요.</p>
+          <div class="inline-actions">
+            <button type="button" id="prefill-report-auction">현재 경매 자동 입력</button>
+            <button type="submit" id="report-submit-btn">신고 제출</button>
+            <span id="report-submit-message" class="form-status" hidden></span>
+          </div>
+        </form>
+      </section>
+
+      <section class="panel" id="my-bids-section">
+        <div class="panel-header">
+          <h2 data-i18n="bids.mine.title">내 입찰 목록</h2>
+          <div class="panel-actions">
+            <div class="tabs">
+              <button type="button" id="tab-ongoing" data-status="ONGOING">진행중</button>
+              <button type="button" id="tab-ended" data-status="ENDED">완료</button>
+            </div>
+            <button type="button" id="refresh-my-bids" data-i18n="common.refresh">새로고침</button>
+          </div>
+        </div>
+        <div id="my-bids" class="card-grid empty">
+          <p>입찰한 경매가 없습니다.</p>
+        </div>
+      </section>
+
+      <section class="panel" id="transactions-section">
+        <div class="panel-header">
+          <h2>거래 내역</h2>
+          <div class="panel-actions">
+            <button type="button" id="refresh-transactions">조회</button>
+          </div>
+        </div>
+        <div id="transactions-log" class="card empty">
+          <p>거래 내역이 없습니다.</p>
+        </div>
+      </section>
+
+      
+
+      <section class="panel" id="reputation-section">
+        <div class="panel-header">
+          <h2 data-i18n="reputation.title">평판 기록</h2>
+          <div class="panel-actions">
+            <button type="button" id="refresh-reputation" data-i18n="common.refresh">조회</button>
+          </div>
+        </div>
+        <div id="reputation-log" class="card empty">
+          <p>데이터가 없습니다.</p>
+        </div>
+      </section>
+
+      <section class="panel" id="my-auctions-section">
+        <div class="panel-header">
+          <h2 data-i18n="myAuctions.title">내가 등록한 경매</h2>
+          <div class="panel-actions">
+            <button type="button" id="refresh-seller" data-i18n="common.refresh">조회</button>
+          </div>
+        </div>
+        <div id="seller-summary" class="card empty">
+          <p data-i18n="seller.empty">판매자 정보가 없습니다.</p>
+        </div>
+        <div id="my-auctions" class="card-grid empty">
+          <p>등록한 경매가 없습니다.</p>
+        </div>
+      </section>
+    </main>
+    <!-- Edit Auction Modal -->
+    <div id="edit-auction-modal" class="modal" hidden>
+      <div class="modal-backdrop" data-close-edit></div>
+      <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="edit-auction-title">
+        <button type="button" class="modal-close" id="close-edit-btn" aria-label="수정 닫기">&times;</button>
+        <h3 id="edit-auction-title">경매 수정</h3>
+        <div class="modal-content">
+        <form id="edit-auction-form" class="card">
+          <input type="hidden" name="auctionId" />
+          <label>
+            제목
+            <input type="text" name="title" maxlength="120" />
+          </label>
+          <label>
+            설명
+            <textarea name="description" rows="4" maxlength="4000"></textarea>
+          </label>
+          <label>
+            태그(쉼표 구분 또는 배열)
+            <input type="text" name="tags" placeholder="algo, midterm" />
+          </label>
+          <label>
+            시작가(시작 전만 변경 가능)
+            <input type="number" name="startingPrice" min="1" step="1" placeholder="예: 1000" />
+          </label>
+          <label>
+            시작 시간(시작 전만 변경 가능)
+            <input type="datetime-local" name="startAt" />
+          </label>
+          <label>
+            마감 시간 연장(endAt)
+            <input type="datetime-local" name="endAt" />
+          </label>
+          <div class="inline-actions">
+            <button type="submit">저장</button>
+          </div>
+          <p id="edit-auction-status" class="form-status" hidden></p>
+          <small class="form-hint">주의: 판매자는 시작 전(scheduled) 상태에서만 수정할 수 있습니다. 마감 시간은 연장만 가능합니다.</small>
+        </form>
+        </div>
+      </div>
+    </div>
+    <div id="attachment-preview-modal" class="modal" hidden>
+      <div class="modal-backdrop" data-close-preview></div>
+      <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="preview-title">
+        <button type="button" class="modal-close" id="close-preview-btn" aria-label="미리보기 닫기">
+          &times;
+        </button>
+        <h3 id="preview-title">첨부 미리보기</h3>
+        <div class="modal-body" id="attachment-preview-body">
+          <p class="preview-status">미리볼 파일을 선택하세요.</p>
+        </div>
+      </div>
+    </div>
+    <%- include("../partials/footer") %>
+    <%- include("../partials/scripts", { user }) %>
+  </body>
+</html>

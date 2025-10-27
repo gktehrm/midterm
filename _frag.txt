@@ -1,0 +1,14 @@
+      })
+      .join("");
+    // Normalize recommend buttons to toggles for My Bids
+    try {
+      const btns = els.myBidsContainer.querySelectorAll('.recommend-btn');
+      btns.forEach((b) => {
+        b.classList.remove('recommend-btn');
+        b.classList.add('recommend-toggle');
+        if (!b.dataset.state) b.dataset.state = 'off';
+        if (!b.textContent || /추천/.test(b.textContent) === false) b.textContent = '추천?�기';
+      });
+    } catch {}
+  };
+

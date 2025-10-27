@@ -1,0 +1,199 @@
+﻿// app.js
+const express = require("express");
+const cors = require("cors");
+const fs = require("fs");
+const path = require("path");
+const yaml = require("js-yaml");
+const swaggerUi = require("swagger-ui-express");
+const session = require("express-session");
+
+const config = require("./config");
+const logger = require("./utils/logger");
+const mongoDb = require("./models/mongodb");
+const mariaDb = require("./models/mariadb");
+const userRouter = require("./routes/user");
+const auctionRouter = require("./routes/auction");
+const adminRouter = require("./routes/admin");
+const errorHandler = require("./middleware/errorHandler");
+const { restoreUser } = require("./middleware/auth");
+const { requireAdmin } = require("./middleware/auth");
+const { initSocket } = require("./utils/socket");
+const { startAuctionFinalizer } = require("./jobs/auctionFinalizer");
+
+const app = express();
+
+// In-memory admin data stores (for demo/testing)
+// In production, these would map to database collections/tables.
+const memory = {
+  auctions: [],
+  reports: [],
+  users: [],
+};
+
+// 湲곕낯 誘몃뱾?⑥뼱
+// CORS ?ㅼ젙: ?щ줈???ㅻ━吏꾩뿉?쒖쓽 荑좏궎(?몄뀡) ?ы븿 ?덉슜
+const corsOptions = {
+  origin: (origin, callback) => {
+    // 媛쒕컻 ?몄쓽瑜??꾪빐 紐⑤뱺 ?ㅻ━吏??덉슜. ?꾩슂 ???붿씠?몃━?ㅽ듃濡??쒗븳?섏꽭??
+    callback(null, true);
+  },
+  credentials: true,
+};
+// 湲곕낯 誘몃뱾?⑥뼱
+app.use(cors(corsOptions));
+// Express 5 + path-to-regexp v6 ?먯꽌??'*' ??쇰뱶移대뱶媛 ?좏슚?섏? ?딆븘
+// app.options("*", ...) ?ъ슜 ??PathError 媛 諛쒖깮?????덉뒿?덈떎.
+// CORS 誘몃뱾?⑥뼱媛 癒쇱? ?ㅻ뜑瑜??ㅼ젙?섍퀬, ?⑥? OPTIONS ?붿껌? 204濡??⑤씫?⑸땲??
+app.use((req, res, next) => {
+  if (req.method === "OPTIONS") {
+    return res.sendStatus(204);
+  }
+  return next();
+});
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+app.use(
+  session({
+    secret: config.sessionSecret,
+    resave: false,
+    saveUninitialized: false,
+    cookie: {
+      httpOnly: true,
+      secure: config.env === "production",
+      sameSite: "lax",
+      maxAge: 1000 * 60 * 60 * 6, // 6 hours
+    },
+  })
+);
+
+app.use(restoreUser);
+
+// ?뺤쟻 ?뚯씪 諛?酉??붿쭊 ?ㅼ젙
+app.set("view engine", "ejs");
+app.set("views", path.join(__dirname, "views"));
+app.use("/public", express.static(path.join(__dirname, "public")));
+
+// Swagger ?명똿 (?뚯씪??議댁옱???뚯뿉留?濡쒕뱶)
+const swaggerPath = path.join(__dirname, "swagger.yaml");
+let swaggerDocument = { openapi: "3.0.0", info: { title: "UniBid API", version: "0.1.0" } };
+if (fs.existsSync(swaggerPath)) {
+  try {
+    swaggerDocument = yaml.load(fs.readFileSync(swaggerPath, "utf8"));
+  } catch (error) {
+    logger.error("Failed to load swagger.yaml", { error });
+  }
+}
+app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerDocument));
+
+// ?쇱슦???깅줉 (異뷀썑 ?곸꽭 援ы쁽 ?덉젙)
+app.use("/user", userRouter);
+app.use("/auction", auctionRouter);
+app.use("/admin", adminRouter);
+
+// Admin DELETE endpoints (require admin privileges)
+app.delete("/admin/auction/:id", requireAdmin, (req, res) => {
+  const id = String(req.params.id);
+  const idx = memory.auctions.findIndex((a) => String(a?.id ?? a?._id) === id);
+  if (idx === -1) {
+    return res.status(404).json({ message: "寃쎈ℓ瑜?李얠쓣 ???놁뒿?덈떎." });
+  }
+  memory.auctions.splice(idx, 1);
+  return res.json({ message: "寃쎈ℓ ??젣 ?꾨즺" });
+});
+
+app.delete("/admin/report/:id", requireAdmin, (req, res) => {
+  const id = String(req.params.id);
+  const idx = memory.reports.findIndex((r) => String(r?.id ?? r?._id) === id);
+  if (idx === -1) {
+    return res.status(404).json({ message: "?좉퀬 ?댁뿭??李얠쓣 ???놁뒿?덈떎." });
+  }
+  memory.reports.splice(idx, 1);
+  return res.json({ message: "?좉퀬 ?댁뿭 ??젣 ?꾨즺" });
+});
+
+app.delete("/admin/user/:id", requireAdmin, (req, res) => {
+  const id = String(req.params.id);
+  const idx = memory.users.findIndex((u) => String(u?.id ?? u?._id) === id);
+  if (idx === -1) {
+    return res.status(404).json({ message: "?ъ슜?먮? 李얠쓣 ???놁뒿?덈떎." });
+  }
+  memory.users.splice(idx, 1);
+  return res.json({ message: "怨꾩젙 ??젣 ?꾨즺" });
+});
+
+app.delete("/admin/auctions/ended", requireAdmin, (req, res) => {
+  const now = Date.now();
+  const THIRTY_DAYS = 30 * 24 * 60 * 60 * 1000;
+  const isOldEnded = (item) => {
+    const status = String(item?.status || "").toUpperCase();
+    const endAtMs = item?.endAt ? new Date(item.endAt).getTime() : NaN;
+    return (
+      status === "ENDED" &&
+      Number.isFinite(endAtMs) &&
+      endAtMs < now - THIRTY_DAYS
+    );
+  };
+  const before = memory.auctions.length;
+  memory.auctions = memory.auctions.filter((a) => !isOldEnded(a));
+  const removed = before - memory.auctions.length;
+  return res.json({ message: `?ㅻ옒??醫낅즺 寃쎈ℓ ${removed}媛???젣 ?꾨즺` });
+});
+
+// EJS ?섏씠吏 ?쇱슦??app.get("/", (req, res) => {
+  res.render("pages/home", {
+    user: req.user || null,
+  });
+});
+
+app.get("/account", (req, res) => {
+  res.render("pages/account", {
+    user: req.user || null,
+  });
+});
+
+app.get("/auctions", (req, res) => {
+  res.render("pages/auctions", {
+    user: req.user || null,
+  });
+});
+
+app.get("/support", (req, res) => {
+  res.render("pages/support", {
+    user: req.user || null,
+  });
+});
+
+app.get("/about", (req, res) => {
+  res.render("pages/about", {
+    user: req.user || null,
+  });
+});
+
+app.get("/health", (req, res) => {
+  res.json({ status: "ok" });
+});
+
+// ?먮윭 ?몃뱾??app.use(errorHandler);
+
+// ?쒕쾭 ?ㅽ뻾
+const server = app.listen(config.port, () => {
+  logger.info(`Server running on http://localhost:${config.port}`);
+});
+
+// Socket.IO 珥덇린??諛??ㅼ?以꾨윭 湲곕룞
+initSocket(server);
+startAuctionFinalizer();
+
+// Graceful shutdown
+const shutdown = (signal) => {
+  logger.info(`Received ${signal}. Closing server...`);
+  server.close(() => {
+    Promise.all([mariaDb.close?.(), mongoDb.disconnect?.()])
+      .catch((error) => logger.error("Error during shutdown", { error }))
+      .finally(() => process.exit(0));
+  });
+};
+
+process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+

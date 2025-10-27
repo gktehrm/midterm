@@ -1,0 +1,58 @@
+<%
+  const heroTitleText =
+    typeof heroTitle !== "undefined" && heroTitle !== null && heroTitle !== ""
+      ? heroTitle
+      : "UniBid";
+  const heroSubtitleText =
+    typeof heroSubtitle !== "undefined" && heroSubtitle !== null && heroSubtitle !== ""
+      ? heroSubtitle
+      : "익명성을 보장하는 학습자료 실시간 경매 플랫폼";
+%>
+<header class="hero">
+  <div class="hero-content">
+    <h1 data-i18n="hero.title"><%= heroTitleText %></h1>
+    <p data-i18n="hero.subtitle"><%= heroSubtitleText %></p>
+    <div class="hero-actions">
+      <a href="/api-docs" target="_blank" rel="noreferrer" data-i18n="hero.swagger">
+        Swagger 문서
+      </a>
+    </div>
+    <nav class="main-nav" aria-label="주요 기능">
+      <a
+        href="/"
+        class="nav-link <%= page === 'home' ? 'active' : '' %>"
+        data-i18n="nav.home"
+      >
+        홈
+      </a>
+      <a
+        href="/about"
+        class="nav-link <%= page === 'about' ? 'active' : '' %>"
+        data-i18n="nav.about"
+      >
+        소개
+      </a>
+      <a
+        href="/account"
+        class="nav-link <%= page === 'account' ? 'active' : '' %>"
+        data-i18n="nav.account"
+      >
+        계정
+      </a>
+      <a
+        href="/auctions"
+        class="nav-link <%= page === 'auctions' ? 'active' : '' %>"
+        data-i18n="nav.auctions"
+      >
+        경매
+      </a>
+      <a
+        href="/support"
+        class="nav-link <%= page === 'support' ? 'active' : '' %>"
+        data-i18n="nav.support"
+      >
+        신고 · 관리자
+      </a>
+    </nav>
+  </div>
+</header>

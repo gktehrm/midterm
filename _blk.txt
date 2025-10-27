@@ -1,0 +1,12 @@
+    const auctionId = btn.dataset.auctionId;
+    const currentlyOn = String(btn.dataset.state) === 'on';
+    const next = !currentlyOn;
+    jsonRequest(`/auction/${auctionId}/recommend`, { method: 'PUT', body: { recommended: next } })
+      .then(() => {
+        btn.dataset.state = next ? 'on' : 'off';
+        btn.textContent = next ? '추천 취소' : '추천?�기';
+        notify(next ? '추천?�었?�니??' : '추천??취소?�었?�니??');
+        try { loadAuctions(); } catch {}
+      })
+      .catch((err) => notify(err.message || '추천 처리???�패?�습?�다.', 'error'));
+  }, true);

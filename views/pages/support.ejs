@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="ko">
+  <head>
+    <%- include("../partials/head", { title: "신고 · 관리자 도구 | UniBid" }) %>
+  </head>
+  <body data-page="support">
+    <%- include("../partials/hero", { page: "support" }) %>
+    <div id="notification" class="notification" hidden></div>
+    <main class="container">
+      <!-- 사용자 신고 폼은 계정 탭으로 이동했습니다. -->
+
+      <section class="panel" id="admin-panel">
+        <div class="panel-header">
+          <h2>관리자 도구</h2>
+        </div>
+        <div class="panel-grid">
+          <form id="admin-reports-form" class="card small">
+            <h3 data-i18n="admin.reports.list">신고 목록</h3>
+            <label data-i18n="common.page">
+              페이지<input type="number" name="page" value="1" min="1" />
+            </label>
+            <button type="submit" data-i18n="common.load">불러오기</button>
+          </form>
+          <form id="resolve-report-form" class="card small">
+            <h3 data-i18n="admin.reports.resolve">신고 처리</h3>
+            <label>신고 ID<input type="number" name="reportId" min="1" required /></label>
+            <label>족보 ID (auction_mongo_id)<input type="text" name="auctionId" placeholder="경매 없는 신고는 비워두세요" /></label>
+            <label>고객 ID (reported_user_id)<input type="number" name="reportedUserId" placeholder="대상 사용자 ID" /></label>
+            <label>
+              상태<select name="status">
+                <option value="RESOLVED">처리 완료</option>
+                <option value="DISMISSED">기각</option>
+                <option value="PENDING">대기</option>
+              </select>
+            </label>
+            <label>결과<input type="text" name="resolution" placeholder="처리 내용" /></label>
+            <button type="submit" data-i18n="common.update">갱신</button>
+          </form>
+          <form id="reveal-form" class="card small">
+            <h3 data-i18n="admin.reports.reveal">신원 확인</h3>
+            <label>닉네임<input type="text" name="nickname" required /></label>
+            <label>사유<textarea name="reason" rows="3" required></textarea></label>
+            <button type="submit" data-i18n="admin.reports.revealButton">신원 조회</button>
+          </form>
+          <form id="audit-form" class="card small">
+            <h3 data-i18n="admin.audit.title">감사 로그</h3>
+            <label>
+              유형<select name="type">
+                <option value="bids">입찰 감사 로그</option>
+                <option value="file">파일 접근 로그</option>
+                <option value="admin">관리자 접근 로그</option>
+              </select>
+            </label>
+            <label>페이지<input type="number" name="page" value="1" min="1" /></label>
+            <button type="submit" data-i18n="common.search">조회</button>
+          </form>
+
+          <!-- Admin deletes -->
+          <form id="admin-delete-auction-form" class="card small" data-admin-only="true">
+            <h3>경매 강제 삭제</h3>
+            <label>경매 ID<input type="text" name="auctionId" placeholder="예: 64f0..." required /></label>
+            <button type="submit">삭제</button>
+          </form>
+          <form id="admin-delete-report-form" class="card small" data-admin-only="true">
+            <h3>신고 내역 삭제</h3>
+            <label>신고 ID<input type="text" name="reportId" placeholder="예: 102" required /></label>
+            <button type="submit">삭제</button>
+          </form>
+          <form id="admin-delete-user-form" class="card small" data-admin-only="true">
+            <h3>사용자 계정 삭제</h3>
+            <label>사용자 ID<input type="text" name="userId" placeholder="예: 7" required /></label>
+            <button type="submit">삭제</button>
+          </form>
+          <form id="admin-cleanup-ended-form" class="card small" data-admin-only="true">
+            <h3>오래된 종료 경매 정리</h3>
+            <p>종료 후 10일 지난 경매를 일괄 삭제합니다.</p>
+            <button type="submit">정리 실행</button>
+          </form>
+        </div>
+        <div id="admin-results" class="card empty">
+          <p>관리자 결과가 여기에 표시됩니다.</p>
+        </div>
+      </section>
+    </main>
+    <%- include("../partials/footer") %>
+    <%- include("../partials/scripts", { user }) %>
+  </body>
+</html>

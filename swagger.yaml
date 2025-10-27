@@ -1,0 +1,1933 @@
+openapi: 3.0.3
+info:
+  title: UniBid Platform API (Draft)
+  version: 0.2.0
+  description: |
+    Draft specification for the UniBid anonymous learning material auction platform.
+    All endpoints are subject to change as implementation progresses.
+servers:
+  - url: http://localhost:8864
+    description: Local development server
+tags:
+  - name: system
+    description: Platform level operations
+  - name: user
+    description: User authentication, profile, and reputation
+  - name: auction
+    description: Auction catalogue and bidding
+  - name: admin
+    description: Administrative moderation and audits
+components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: connect.sid
+  schemas:
+    ApiResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        message:
+          type: string
+    ReportCreateRequest:
+      type: object
+      required:
+        - description
+      properties:
+        category:
+          type: string
+          description: 신고 유형
+          enum:
+            - USER_CONDUCT
+            - CONTENT
+            - FRAUD
+            - OTHER
+          default: OTHER
+        targetNickname:
+          type: string
+          description: 신고 대상 닉네임       
+        auctionId:
+          type: string
+          description: 신고 대상 경매 ID
+        description:
+          type: string
+          description: 신고 상세 내용
+    Comment:
+      type: object
+      properties:
+        id:
+          type: string
+        auctionId:
+          type: string
+        userId:
+          type: integer
+        nickname:
+          type: string
+        content:
+          type: string
+        isPinned:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        editedAt:
+          type: string
+          format: date-time
+    CommentCreateRequest:
+      type: object
+      required:
+        - content
+      properties:
+        content:
+          type: string
+          maxLength: 2000
+    CommentUpdateRequest:
+      type: object
+      properties:
+        content:
+          type: string
+          maxLength: 2000
+        isPinned:
+          type: boolean
+    UserSettings:
+      type: object
+      properties:
+        theme:
+          type: string
+        language:
+          type: string
+        timezone:
+          type: string
+        accentColor:
+          type: string
+          description: Hex color code used for primary buttons
+        updatedAt:
+          type: string
+          format: date-time
+    UserSettingsRequest:
+      type: object
+      properties:
+        theme:
+          type: string
+        language:
+          type: string
+        timezone:
+          type: string
+        accentColor:
+          type: string
+    
+    NotificationRemovedPlaceholder:
+      type: object
+      properties:
+        userId:
+          type: integer
+          description:  알림을 받을 사용자 ID (관리자 전용)
+        title:
+          type: string
+        body:
+          type: string
+        type:
+          type: string
+    UserSession:
+      type: object
+      properties:
+        id:
+          type: string
+        ipAddress:
+          type: string
+        userAgent:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+    SignupRequest:
+      type: object
+      required:
+        - studentId
+        - email
+        - password
+        - realName
+      properties:
+        studentId:
+          type: string
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          format: password
+        realName:
+          type: string
+    LoginRequest:
+      type: object
+      required:
+        - studentId
+        - password
+      properties:
+        studentId:
+          type: string
+        password:
+          type: string
+          format: password
+    AuctionCreateRequest:
+      type: object
+      required:
+        - title
+        - description
+        - startingPrice
+        - startAt
+        - endAt
+      properties:
+        title:
+          type: string
+        description:
+          type: string
+        startingPrice:
+          type: number
+          format: float
+        currency:
+          type: string
+          default: KRW
+        tags:
+          type: array
+          items:
+            type: string
+        startAt:
+          type: string
+          format: date-time
+        endAt:
+          type: string
+          format: date-time
+    BidRequest:
+      type: object
+      required:
+        - amount
+      properties:
+        amount:
+          type: number
+          format: float
+        currency:
+          type: string
+          default: KRW
+    Bid:
+      type: object
+      properties:
+        id:
+          type: string
+        auctionId:
+          type: string
+        amount:
+          type: number
+        currency:
+          type: string
+        bidderNickname:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    Attachment:
+      type: object
+      properties:
+        id:
+          type: string
+        originalName:
+          type: string
+        mimeType:
+          type: string
+        size:
+          type: integer
+        uploadedAt:
+          type: string
+          format: date-time
+    Auction:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+        sellerUserId:
+          type: integer
+        sellerNickname:
+          type: string
+        startingPrice:
+          type: number
+        currentPrice:
+          type: number
+        status:
+          type: string
+          enum: [scheduled, active, ended, cancelled]
+        tags:
+          type: array
+          items:
+            type: string
+        attachments:
+          type: array
+          items:
+            $ref: "#/components/schemas/Attachment"
+        startAt:
+          type: string
+          format: date-time
+        endAt:
+          type: string
+          format: date-time
+        watchersCount:
+          type: integer
+        likeCount:
+          type: integer
+        recommendationsCount:
+          type: integer
+        winnerUserId:
+          type: integer
+        winnerNickname:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    LikeResponse:
+      type: object
+      properties:
+        likeCount:
+          type: integer
+    RecommendResponse:
+      type: object
+      properties:
+        recommendationsCount:
+          type: integer
+    RecentViewedItem:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        currentPrice:
+          type: number
+        endAt:
+          type: string
+          format: date-time
+    PaginationResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+        page:
+          type: integer
+        pageSize:
+          type: integer
+        total:
+          type: integer
+    DashboardStats:
+      type: object
+      properties:
+        bidCount:
+          type: integer
+        listingCount:
+          type: integer
+        watchCount:
+          type: integer
+    WalletTransaction:
+      type: object
+      properties:
+        id:
+          type: integer
+        type:
+          type: string
+          description: One of DEPOSIT, SPEND, EARN, WITHDRAW
+        amount:
+          type: number
+          format: float
+        description:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    WalletHistoryResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/WalletTransaction"
+        page:
+          type: integer
+        pageSize:
+          type: integer
+        total:
+          type: integer
+    UserTransaction:
+      type: object
+      properties:
+        type:
+          type: string
+          description: Domain transaction type (e.g., PURCHASE, REFUND)
+        amount:
+          type: number
+          format: float
+        auction_mongo_id:
+          type: string
+          nullable: true
+        auction_title:
+          type: string
+          nullable: true
+        counterparty:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    UserTransactionsResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserTransaction"
+        page:
+          type: integer
+        pageSize:
+          type: integer
+        total:
+          type: integer
+    MyBidItem:
+      type: object
+      properties:
+        auctionId:
+          type: string
+        title:
+          type: string
+        status:
+          type: string
+        currentPrice:
+          type: number
+        bidCount:
+          type: integer
+        sellerNickname:
+          type: string
+        description:
+          type: string
+        latestBidAmount:
+          type: number
+        latestBidAt:
+          type: string
+          format: date-time
+        currency:
+          type: string
+        recommendationsCount:
+          type: integer
+        recommendedByMe:
+          type: boolean
+        attachments:
+          type: array
+          items:
+            type: object
+        canDownloadAttachments:
+          type: boolean
+security:
+  - SessionCookie: []
+paths:
+  /health:
+    get:
+      tags:
+        - system
+      summary: Application health check
+      responses:
+        "200":
+          description: Server is running
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+  /auction/{id}/attachments/{attachmentId}:
+    # Combined operations for the same path
+    delete:
+      tags:
+        - auction
+      summary: Remove an attachment from a scheduled auction (seller/admin)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: attachmentId
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Removed
+        "400":
+          description: Only allowed before start
+        "403":
+          description: Forbidden
+        "404":
+          description: Not found
+    get:
+      tags:
+        - auction
+      summary: Download attachment (auth required)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: File download
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "403":
+          description: Forbidden
+        "404":
+          description: Not found
+  /user/recent-viewed/{auctionId}:
+    delete:
+      tags:
+        - user
+      summary: Remove a single recent-viewed entry
+      parameters:
+        - in: path
+          name: auctionId
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: Removed }
+  # Moved bulk delete under the main /user/notifications block below to avoid duplicate keys
+  /admin/auction/{id}:
+    delete:
+      tags:
+        - admin
+      summary: Force delete a specific auction (admin only)
+      security:
+        - SessionCookie: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Auction identifier
+      responses:
+        "200":
+          description: Auction deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+        "404":
+          description: Auction not found
+  /admin/report/{id}:
+    delete:
+      tags:
+        - admin
+      summary: Delete a report entry (admin only)
+      security:
+        - SessionCookie: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Report identifier
+      responses:
+        "200":
+          description: Report deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+        "404":
+          description: Report not found
+  /admin/user/{id}:
+    delete:
+      tags:
+        - admin
+      summary: Delete a user account (admin only)
+      security:
+        - SessionCookie: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: User identifier
+      responses:
+        "200":
+          description: Account deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+        "404":
+          description: User not found
+  /admin/auctions/ended:
+    delete:
+      tags:
+        - admin
+      summary: Delete ended auctions older than 30 days (admin only)
+      security:
+        - SessionCookie: []
+      responses:
+        "200":
+          description: Cleanup completed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+  /user/health:
+    get:
+      tags:
+        - user
+      summary: User route health check
+      responses:
+        "200":
+          description: Ready
+  /user/signup:
+    post:
+      tags:
+        - user
+      summary: Register a new user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SignupRequest"
+      responses:
+        "201":
+          description: User registered
+        "409":
+          description: Student ID or email already exists
+  /user/login:
+    post:
+      tags:
+        - user
+      summary: Authenticate user and create session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Login successful
+        "401":
+          description: Invalid credentials
+  /user/logout:
+    post:
+      tags:
+        - user
+      summary: Terminate current session
+      responses:
+        "204":
+          description: Session closed
+  /user/profile:
+    get:
+      tags:
+        - user
+      summary: Retrieve anonymised profile information
+      responses:
+        "200":
+          description: Profile payload
+
+  /user/profile/student-id:
+    put:
+      tags:
+        - user
+      summary: Update student ID (unique)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [studentId]
+              properties:
+                studentId:
+                  type: string
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  studentId:
+                    type: string
+        "409": { description: Duplicate studentId }
+
+  /user/profile/email:
+    put:
+      tags:
+        - user
+      summary: Update email (unique)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  email:
+                    type: string
+        "409": { description: Duplicate email }
+
+  /user/profile/real-name:
+    put:
+      tags:
+        - user
+      summary: Update real name
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [realName]
+              properties:
+                realName:
+                  type: string
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  realName:
+                    type: string
+  /user/nickname:
+    patch:
+      tags:
+        - user
+      summary: Update generated nickname
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                nickname:
+                  type: string
+      responses:
+        "200":
+          description: Nickname updated
+        "429":
+          description: Change limit exceeded
+  /user/nickname/suggestion:
+    get:
+      tags:
+        - user
+      summary: Provide nickname suggestion
+      responses:
+        "200":
+          description: Suggested nickname
+  /user/reputation/history:
+    get:
+      tags:
+        - user
+      summary: Paginated reputation event history
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+        - name: pageSize
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Reputation log
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginationResponse"
+  /user/settings:
+    get:
+      tags:
+        - user
+      summary: Get current user settings
+      responses:
+        "200":
+          description: User settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserSettings"
+    post:
+      tags:
+        - user
+      summary: Create or overwrite user settings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserSettingsRequest"
+      responses:
+        "201":
+          description: Settings saved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserSettings"
+    put:
+      tags:
+        - user
+      summary: Update user settings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserSettingsRequest"
+      responses:
+        "200":
+          description: Updated settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserSettings"
+    delete:
+      tags:
+        - user
+      summary: Reset user settings to default
+      responses:
+        "200":
+          description: Default settings returned
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserSettings"
+  
+  /user/sessions:
+    get:
+      tags:
+        - user
+      summary: List active sessions for current user
+      responses:
+        "200":
+          description: Session list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/UserSession"
+  /user/sessions/{id}:
+    delete:
+      tags:
+        - user
+      summary: Terminate a specific session
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Session terminated
+  /auction/health:
+    get:
+      tags:
+        - auction
+      summary: Auction route health check
+      responses:
+        "200":
+          description: Ready
+  /auction:
+    get:
+      tags:
+        - auction
+      summary: List auctions with pagination
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+        - name: pageSize
+          in: query
+          schema:
+            type: integer
+        - name: status
+          in: query
+          schema:
+            type: string
+        - name: tag
+          in: query
+          schema:
+            type: string
+        - name: q
+          in: query
+          schema:
+            type: string
+          description: Search in title
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum:
+              - latest
+              - price_asc
+              - price_desc
+          description: Sort mode
+      responses:
+        "200":
+          description: Auction page
+    post:
+      tags:
+        - auction
+      summary: Create a new auction
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AuctionCreateRequest"
+      responses:
+        "201":
+          description: Auction created
+  /auction/seller/dashboard:
+    get:
+      tags:
+        - auction
+      summary: Seller dashboard overview
+      responses:
+        "200":
+          description: Seller auctions
+  /auction/all:
+    get:
+      tags:
+        - auction
+      summary: List auctions (alias)
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+        - name: pageSize
+          in: query
+          schema:
+            type: integer
+        - name: status
+          in: query
+          schema:
+            type: string
+        - name: tag
+          in: query
+          schema:
+            type: string
+        - name: q
+          in: query
+          schema:
+            type: string
+          description: Search in title
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [latest, price_asc, price_desc]
+      responses:
+        "200":
+          description: Auction page
+  /auction/watchlist:
+    get:
+      tags:
+        - auction
+      summary: Watchlist items for the current user
+      responses:
+        "200":
+          description: Watchlist entries
+    delete:
+      tags:
+        - auction
+      summary: Clear entire watchlist for current user
+      responses:
+        "200":
+          description: Watchlist cleared
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  affected:
+                    type: integer
+  /auction/{id}:
+    get:
+      tags:
+        - auction
+      summary: Fetch auction detail
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Auction detail
+        "404":
+          description: Not found
+    put:
+      tags:
+        - auction
+      summary: Update auction metadata
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "200":
+          description: Auction updated
+  /auction/{id}/title:
+    put:
+      tags:
+        - auction
+      summary: Update auction title
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title:
+                  type: string
+                  maxLength: 120
+      responses:
+        "200":
+          description: Auction updated
+  /auction/{id}/description:
+    put:
+      tags:
+        - auction
+      summary: Update auction description
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [description]
+              properties:
+                description:
+                  type: string
+                  maxLength: 4000
+      responses:
+        "200":
+          description: Auction updated
+  /auction/{id}/tags:
+    put:
+      tags:
+        - auction
+      summary: Update auction tags
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tags]
+              properties:
+                tags:
+                  oneOf:
+                    - type: string
+                    - type: array
+                      items:
+                        type: string
+      responses:
+        "200":
+          description: Auction updated
+  /auction/{id}/starting-price:
+    put:
+      tags:
+        - auction
+      summary: Update starting price (before start, no bids)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [startingPrice]
+              properties:
+                startingPrice:
+                  type: number
+                  format: float
+      responses:
+        "200":
+          description: Auction updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Auction"
+        "400": { description: Invalid input or already started }
+        "403": { description: Forbidden }
+        "404": { description: Not found }
+        "409": { description: Bids already exist }
+  /auction/{id}/start-at:
+    put:
+      tags:
+        - auction
+      summary: Update start time (must be before endAt and in future)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [startAt]
+              properties:
+                startAt:
+                  type: string
+                  format: date-time
+      responses:
+        "200":
+          description: Auction updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Auction"
+        "400": { description: Invalid input or already started }
+        "403": { description: Forbidden }
+        "404": { description: Not found }
+  /auction/{id}/deadline:
+    put:
+      tags:
+        - auction
+      summary: Extend auction deadline (must be later than current endAt)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [endAt]
+              properties:
+                endAt:
+                  type: string
+                  format: date-time
+      responses:
+        "200":
+          description: Auction updated
+    delete:
+      tags:
+        - auction
+      summary: Cancel auction
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Auction cancelled
+  /auction/{id}/hard:
+    delete:
+      tags:
+        - auction
+      summary: Soft delete an auction (mark isDeleted=true)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Auction soft-deleted
+  /auction/{id}/bids:
+    get:
+      tags:
+        - auction
+      summary: List bids for an auction
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+        - name: pageSize
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Bids list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Bid"
+    post:
+      tags:
+        - auction
+      summary: Place a bid
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BidRequest"
+      responses:
+        "201":
+          description: Bid placed
+  /auction/{id}/like:
+    post:
+      tags:
+        - auction
+      summary: Like an auction (bidders only)
+      description: Only users who have placed a bid on the auction may like it.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Like count updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LikeResponse"
+        "403":
+          description: Only bidders can like
+  /auction/{id}/recommend:
+    post:
+      tags:
+        - auction
+      summary: Recommend an auction (winner only)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Recommendation count updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecommendResponse"
+        "403":
+          description: Only winner can recommend
+        "400":
+          description: Only after auction ended
+    put:
+      tags:
+        - auction
+      summary: Set recommendation state (winner only, ended only)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [recommended]
+              properties:
+                recommended:
+                  type: boolean
+      responses:
+        "200":
+          description: Recommendation state updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecommendResponse"
+        "403":
+          description: Only winner can change recommendation
+        "400":
+          description: Only after auction ended
+  /auction/my/bids:
+    get:
+      tags:
+        - auction
+      summary: List auctions user has bid on (latest first)
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [ONGOING, ENDED]
+        - name: page
+          in: query
+          schema:
+            type: integer
+        - name: pageSize
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: My bid activity
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/MyBidItem"
+    delete:
+      tags:
+        - auction
+      summary: Delete my bids in bulk
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [ONGOING, ENDED]
+          description: If provided, restrict deletion to this status (e.g. ONGOING)
+      responses:
+        "200":
+          description: Bids removed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  removed:
+                    type: integer
+                  page:
+                    type: integer
+                  pageSize:
+                    type: integer
+                  total:
+                    type: integer
+  /auction/{id}/bids/my:
+    delete:
+      tags:
+        - auction
+      summary: Delete my bid(s) for an auction
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Removed
+  /auction/{id}/attachments/{attachmentId}/preview:
+    get:
+      tags:
+        - auction
+      summary: Inline preview for an attachment (image/PDF)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Preview content
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "404":
+          description: Not found
+        "415":
+          description: Unsupported media type for preview
+  /user/dashboard/stats:
+    get:
+      tags:
+        - user
+      summary: Get dashboard metric counts for the current user
+      responses:
+        "200":
+          description: Dashboard stats
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DashboardStats"
+  /user/wallet/history:
+    get:
+      tags:
+        - user
+      summary: List wallet transaction history
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+        - name: pageSize
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Wallet history
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WalletHistoryResponse"
+    delete:
+      tags:
+        - user
+      summary: Clear all wallet history entries
+      responses:
+        "200":
+          description: Wallet history cleared
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  affected:
+                    type: integer
+  /user/wallet/charge:
+    post:
+      tags:
+        - user
+      summary: Charge wallet balance
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount]
+              properties:
+                amount:
+                  type: number
+                  format: float
+                method:
+                  type: string
+                  description: Optional payment method label
+      responses:
+        "201":
+          description: Wallet charged
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  balance:
+                    type: number
+                    format: float
+                  type:
+                    type: string
+  /user/transactions:
+    get:
+      tags:
+        - user
+      summary: List user domain transactions
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+        - name: pageSize
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Transactions list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserTransactionsResponse"
+  /auction/{id}/comments:
+    get:
+      tags:
+        - auction
+      summary: List comments for an auction
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+        - name: pageSize
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Comment list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Comment"
+                  page:
+                    type: integer
+                  pageSize:
+                    type: integer
+                  total:
+                    type: integer
+    post:
+      tags:
+        - auction
+      summary: Create a comment on an auction
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CommentCreateRequest"
+      responses:
+        "201":
+          description: Comment created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Comment"
+  /auction/{id}/comments/{commentId}:
+    put:
+      tags:
+        - auction
+      summary: Update a comment
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: commentId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CommentUpdateRequest"
+      responses:
+        "200":
+          description: Comment updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Comment"
+    delete:
+      tags:
+        - auction
+      summary: Delete a comment
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: commentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Comment deleted
+  
+  /auction/{id}/watch:
+    post:
+      tags:
+        - auction
+      summary: Toggle watch status
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Watch state updated
+  /admin/health:
+    get:
+      tags:
+        - admin
+      summary: Admin route health check
+      responses:
+        "200":
+          description: Ready
+  /admin/reports:
+    get:
+      tags:
+        - admin
+      summary: List pending reports
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+        - name: pageSize
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Report list
+    post:
+      tags:
+        - admin
+      summary: Submit a new report
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReportCreateRequest"
+      responses:
+        "201":
+          description: Report created
+        "400":
+          description: Invalid parameters
+  /admin/reports/{id}/resolve:
+    post:
+      tags:
+        - admin
+      summary: Resolve a report
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  enum:
+                    - PENDING
+                    - RESOLVED
+                    - DISMISSED
+                resolution:
+                  type: string
+      responses:
+        "200":
+          description: Report resolved
+  /admin/reveal-identity:
+    post:
+      tags:
+        - admin
+      summary: Reveal real identity of anonymous user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - nickname
+                - reason
+              properties:
+                nickname:
+                  type: string
+                reason:
+                  type: string
+      responses:
+        "200":
+          description: Identity details
+  /user/recent-viewed:
+    get:
+      tags:
+        - user
+      summary: List recently viewed auctions (up to 5)
+      responses:
+        "200":
+          description: Recent viewed list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/RecentViewedItem"
+    post:
+      tags:
+        - user
+      summary: Record a recently viewed auction for current user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [auctionId]
+              properties:
+                auctionId:
+                  type: string
+      responses:
+        "201":
+          description: Recorded
+  /user/password:
+    put:
+      tags:
+        - user
+      summary: Change the current user's password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - currentPassword
+                - newPassword
+              properties:
+                currentPassword:
+                  type: string
+                  minLength: 6
+                newPassword:
+                  type: string
+                  minLength: 6
+      responses:
+        "200":
+          description: Password changed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  changed:
+                    type: boolean
+        "400":
+          description: Invalid input
+        "401":
+          description: Authentication required or invalid current password
+  /admin/audits:
+    get:
+      tags:
+        - admin
+      summary: Retrieve audit logs
+      parameters:
+        - name: type
+          in: query
+          schema:
+            type: string
+            enum:
+              - bids
+              - admin
+              - file
+        - name: page
+          in: query
+          schema:
+            type: integer
+        - name: pageSize
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Audit entries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  affected:
+                    type: integer
+
+  /user/settings/theme:
+    put:
+      tags:
+        - user
+      summary: Update theme only
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [theme]
+              properties:
+                theme:
+                  type: string
+                  description: UI theme
+                  enum: [light, dark, system]
+      responses:
+        "200":
+          description: Settings saved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserSettings"
+
+  /user/settings/accent:
+    put:
+      tags:
+        - user
+      summary: Update accent color only
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [accentColor]
+              properties:
+                accentColor:
+                  type: string
+                  description: Hex color code used for primary buttons
+      responses:
+        "200":
+          description: Settings saved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserSettings"

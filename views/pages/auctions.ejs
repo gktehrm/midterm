@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="ko">
+  <head>
+    <%- include("../partials/head", { title: "경매 기능 | UniBid" }) %>
+  </head>
+  <body data-page="auctions">
+    <%- include("../partials/hero", { page: "auctions" }) %>
+    <div id="notification" class="notification" hidden></div>
+    <main class="container">
+      <section class="panel" id="auction-create-panel">
+        <div class="panel-header">
+          <h2 data-i18n="auction.create.title">경매 등록</h2>
+        </div>
+        <form id="create-auction-form" class="card" enctype="multipart/form-data">
+          <label for="auction-title">
+            <span data-i18n="auction.create.titleLabel">제목</span>
+            <input id="auction-title" type="text" name="title" required maxlength="120" />
+          </label>
+          <label for="auction-description">
+            <span data-i18n="auction.create.description">설명</span>
+            <textarea id="auction-description" name="description" rows="4" required></textarea>
+          </label>
+          <label for="auction-starting-price">
+            <span data-i18n="auction.create.price">시작가 (KRW)</span>
+            <input
+              id="auction-starting-price"
+              type="number"
+              name="startingPrice"
+              min="0"
+              step="100"
+              required
+            />
+          </label>
+          <label for="auction-tags">
+            <span data-i18n="auction.create.tags">태그 (쉼표 구분)</span>
+            <input id="auction-tags" type="text" name="tags" placeholder="exam,notes" />
+          </label>
+          <div class="inline-form">
+            <label for="auction-start-at">
+              <span data-i18n="auction.create.start">시작 시간</span>
+              <input id="auction-start-at" type="datetime-local" name="startAt" required />
+            </label>
+            <label for="auction-end-at">
+              <span data-i18n="auction.create.end">종료 시간</span>
+              <input id="auction-end-at" type="datetime-local" name="endAt" required />
+            </label>
+          </div>
+          <label class="file-input" for="attachments-input">
+            <span data-i18n="auction.create.attach">자료 첨부 (이미지/PDF)</span>
+            <input
+              type="file"
+              name="attachments"
+              id="attachments-input"
+              multiple
+              accept=".png,.jpg,.jpeg,.pdf"
+            />
+          </label>
+          <button type="submit" data-i18n="auction.create.submit">경매 생성</button>
+        </form>
+      </section>
+
+      <section class="panel" id="auction-browser-panel">
+        <div class="panel-header">
+          <h2 data-i18n="auction.browser.title">전체 경매</h2>
+        </div>
+        <form id="auction-filter-form" class="card inline-form">
+          <label>
+            <span data-i18n="auction.browser.status">상태</span>
+            <select name="status">
+              <option value="" data-i18n="common.all">전체</option>
+              <option value="scheduled" data-i18n="auction.status.scheduled">시작 예정</option>
+              <option value="active" data-i18n="auction.status.active">진행 중</option>
+              <option value="ended" data-i18n="auction.status.ended">종료</option>
+              <option value="cancelled" data-i18n="auction.status.cancelled">취소</option>
+            </select>
+          </label>
+          <label>
+            <span>정렬</span>
+            <select name="sort">
+              <option value="">기본</option>
+              <option value="latest">최신순</option>
+              <option value="price_asc">가격 낮은 순</option>
+              <option value="price_desc">가격 높은 순</option>
+            </select>
+          </label>
+          <label>
+            <span data-i18n="auction.browser.tag">태그</span>
+            <input type="text" name="tag" placeholder="태그 검색" />
+          </label>
+          <div class="form-hint" id="popular-tags">
+            인기태그: 
+            <button type="button" class="tag-suggest" data-tag="알고리즘">#알고리즘</button>
+            <button type="button" class="tag-suggest" data-tag="C++">#C++</button>
+            <button type="button" class="tag-suggest" data-tag="Test">#Test</button>
+            <button type="button" class="tag-suggest" data-tag="exam">#exam</button>
+          </div>
+          <label>
+            <span>제목</span>
+            <input type="text" name="q" placeholder="제목 검색" />
+          </label>
+          <label>
+            <span data-i18n="common.page">페이지</span>
+            <input type="number" name="page" value="1" min="1" />
+          </label>
+          <button type="submit" data-i18n="common.search">검색</button>
+          <button type="button" id="refresh-auctions" data-i18n="common.refresh">새로고침</button>
+        </form>
+        <div id="auctions-list" class="card-grid empty">
+          <p>등록된 경매가 없습니다.</p>
+        </div>
+        <div id="auction-detail" class="card collapsible" hidden>
+          <div class="card-header">
+            <h3 id="detail-title" data-i18n="auction.detail.title">경매 상세</h3>
+            <div class="card-actions">
+              <button type="button" id="toggle-watch-btn" data-i18n="auction.detail.watch">
+                관심등록
+              </button>
+              <button type="button" id="report-current-auction" data-i18n="auction.detail.report">
+                신고하기
+              </button>
+            </div>
+          </div>
+          <div id="detail-body">
+            <dl class="info-list" id="detail-info"></dl>
+            <div class="attachments-block">
+              <h4>첨부 자료</h4>
+              <p id="attachment-warning" class="attachment-warning" hidden>
+                입찰 후에만 파일을 다운로드할 수 있습니다.
+              </p>
+              <ul id="detail-attachments" class="attachment-list"></ul>
+            </div>
+            <form id="bid-form" class="inline-form">
+              <label for="bid-amount">
+                <span data-i18n="auction.detail.bid">입찰 금액 (KRW)</span>
+                <input id="bid-amount" type="number" name="amount" min="0" required />
+              </label>
+              <button type="submit" id="bid-submit-btn">입찰하기</button>
+              <p class="bid-status-message" hidden></p>
+              <p class="bid-status-message bid-owner-message" hidden></p>
+              <p class="bid-status-message bid-duplicate-message" hidden></p>
+            </form>
+            <div class="card-subsection">
+              <h4>최근 입찰</h4>
+              <ul id="bid-history" class="simple-list"></ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+    <div id="attachment-preview-modal" class="modal" hidden>
+      <div class="modal-backdrop" data-close-preview></div>
+      <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="preview-title">
+        <button type="button" class="modal-close" id="close-preview-btn" aria-label="미리보기 닫기">
+          &times;
+        </button>
+        <h3 id="preview-title">첨부 미리보기</h3>
+        <div class="modal-body" id="attachment-preview-body">
+          <p class="preview-status">미리볼 파일을 선택하세요.</p>
+        </div>
+      </div>
+    </div>
+    <%- include("../partials/footer") %>
+    <%- include("../partials/scripts", { user }) %>
+  </body>
+</html>

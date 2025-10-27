@@ -1,0 +1,3395 @@
+﻿(() => {
+  const socket = io();
+  socket.on("connect", () => {
+    console.log("Connected to UniBid realtime channel", socket.id);
+  });
+
+  const state = {
+    user: window.__INITIAL_USER__ || null,
+    auctions: [],
+    auctionsMeta: { page: 1, pageSize: 10, total: 0 },
+    filters: { page: 1, pageSize: 10, sort: "latest" },
+    selectedAuction: null,
+    watchlist: [],
+    myBids: { items: [], total: 0, page: 1, pageSize: 10 },
+    reputation: [],
+    seller: null,
+    settings: null,
+    dashboard: null,
+    dashboardChartInstance: null,
+    admin: {
+      reports: [],
+      audit: [],
+      reveal: null,
+    },
+  };
+
+  const $ = (selector) => document.querySelector(selector);
+  const $$ = (selector) => Array.from(document.querySelectorAll(selector));
+
+  const els = {
+    notification: $("#notification"),
+    signupForm: $("#signup-form"),
+    loginForm: $("#login-form"),
+    logoutBtn: $("#logout-btn"),
+    profileInfo: $("#profile-info"),
+    refreshProfileBtn: $("#refresh-profile"),
+    nicknameForm: $("#nickname-form"),
+    nicknameInput: $("#nickname-input"),
+    passwordForm: $("#password-form"),
+    passwordStatus: $("#password-status"),
+    suggestNicknameBtn: $("#suggest-nickname"),
+    settingsForm: $("#settings-form"),
+    settingsStatus: $("#settings-status"),
+    reloadSettingsBtn: $("#reload-settings"),
+    resetSettingsBtn: $("#reset-settings"),
+    createAuctionForm: $("#create-auction-form"),
+    auctionFilterForm: $("#auction-filter-form"),
+    refreshAuctionsBtn: $("#refresh-auctions"),
+    auctionsList: $("#auctions-list"),
+    auctionDetail: $("#auction-detail"),
+    detailTitle: $("#detail-title"),
+    detailInfo: $("#detail-info"),
+    detailAttachments: $("#detail-attachments"),
+    attachmentWarning: $("#attachment-warning"),
+    bidForm: $("#bid-form"),
+    bidHistory: $("#bid-history"),
+    toggleWatchBtn: $("#toggle-watch-btn"),
+    reportCurrentAuctionBtn: $("#report-current-auction"),
+    watchlistContainer: $("#watchlist"),
+    refreshWatchlistBtn: $("#refresh-watchlist"),
+    myBidsContainer: $("#my-bids"),
+    myBidsTabOngoing: $("#tab-ongoing"),
+    myBidsTabEnded: $("#tab-ended"),
+    refreshMyBidsBtn: $("#refresh-my-bids"),
+    reputationLog: $("#reputation-log"),
+    refreshReputationBtn: $("#refresh-reputation"),
+    sellerSummary: $("#seller-summary"),
+    dashboardChart: $("#dashboard-chart"),
+    dashboardChartCanvas: $("#dashboardChartCanvas"),
+    myAuctionsContainer: $("#my-auctions"),
+    refreshSellerBtn: $("#refresh-seller"),
+    refreshDashboardBtn: $("#refresh-dashboard"),
+    walletChargeForm: $("#wallet-charge-form"),
+    walletStatus: $("#wallet-status"),
+    walletHistoryContainer: $("#wallet-history"),
+    refreshWalletHistoryBtn: $("#refresh-wallet-history"),
+    recentViewedContainer: $("#recent-viewed"),
+    popularTags: $("#popular-tags"),
+    reportForm: $("#report-form"),
+    reportStatusMessage: $("#report-submit-message"),
+    prefillReportBtn: $("#prefill-report-auction"),
+    adminReportForm: $("#admin-reports-form"),
+    resolveReportForm: $("#resolve-report-form"),
+    revealForm: $("#reveal-form"),
+    auditForm: $("#audit-form"),
+    adminResults: $("#admin-results"),
+    previewModal: $("#attachment-preview-modal"),
+    previewBody: $("#attachment-preview-body"),
+    previewTitle: $("#preview-title"),
+    closePreviewBtn: $("#close-preview-btn"),
+    previewBackdrop: document.querySelector("[data-close-preview]"),
+    // Edit auction modal
+    editModal: $("#edit-auction-modal"),
+    editForm: $("#edit-auction-form"),
+    editStatus: $("#edit-auction-status"),
+    closeEditBtn: $("#close-edit-btn"),
+    editBackdrop: document.querySelector("[data-close-edit]"),
+    toggleReportFormBtn: $("#toggle-report-form-btn"),
+    transactionsLog: $("#transactions-log"),
+    refreshTransactionsBtn: $("#refresh-transactions"),
+  };
+
+  let notificationTimeout = null;
+  state.recentViewed = [];
+  const renderRecentViewedList = () => {
+    const container = els.recentViewedContainer;
+    if (!container) return;
+    const list = Array.isArray(state.recentViewed) ? state.recentViewed : [];
+    if (!list.length) {
+      container.classList.add("empty");
+      container.innerHTML = `<p>筌ㅼ뮄??癰????????곷뮸??덈뼄.</p>`;
+      return;
+    }
+    container.classList.remove("empty");
+    container.innerHTML = list
+      .slice(0, 5)
+      .map(
+        (item) => `
+        <article class="card" data-auction-id="${item.id}">
+          <h3>${escapeHtml(item.title || "??뺛걠 ??곸벉")}</h3>
+          <div class="auction-meta">
+            <span>??袁⑹삺揶쎛: ${formatCurrency(item.currentPrice || 0)}</span>
+            <span>筌띾뜃而? ${formatDateTime(item.endAt || Date.now())}</span>
+          </div>
+          <div class="auction-action-buttons">
+            <button type="button" class="details-btn" data-auction-id="${item.id}">?怨멸쉭癰귣떯由?/button>
+          </div>
+        </article>
+      `
+      )
+      .join("");
+  };
+  const loadRecentViewed = async () => {
+    if (!els.recentViewedContainer) return;
+    if (!state.user) {
+      state.recentViewed = [];
+      renderRecentViewedList();
+      return;
+    }
+    try {
+      const data = await jsonRequest("/user/recent-viewed");
+      state.recentViewed = data.items || [];
+      renderRecentViewedList();
+    } catch (error) {
+      state.recentViewed = [];
+      renderRecentViewedList();
+    }
+  };
+  const watchAlerted = new Set();
+
+  const notify = (message, type = "success", duration = 4000) => {
+    const el = els.notification;
+    if (!el) return;
+    el.textContent = message;
+    el.dataset.type = type;
+    el.hidden = false;
+    el.classList.add("show");
+    if (notificationTimeout) {
+      clearTimeout(notificationTimeout);
+    }
+    notificationTimeout = setTimeout(() => {
+      el.classList.remove("show");
+      el.hidden = true;
+    }, duration);
+  };
+
+  const jsonRequest = async (url, { method = "GET", body, headers = {} } = {}) => {
+    const config = {
+      method,
+      credentials: "include",
+      headers: { ...headers },
+    };
+    if (body !== undefined) {
+      config.body = JSON.stringify(body);
+      config.headers["Content-Type"] = "application/json";
+    }
+    const response = await fetch(url, config);
+    if (response.status === 204) {
+      return null;
+    }
+    let payload = null;
+    try {
+      payload = await response.json();
+    } catch (error) {
+      payload = null;
+    }
+    if (!response.ok) {
+      const message = payload?.message || response.statusText || "?遺욧퍕??쎈솭";
+      const err = new Error(message);
+      err.status = response.status;
+      throw err;
+    }
+    return payload;
+  };
+
+  const showPasswordStatus = (message = "", type = "info") => {
+    const el = els.passwordStatus;
+    if (!el) return;
+    if (!message) {
+      el.textContent = "";
+      el.hidden = true;
+      return;
+    }
+    el.textContent = message;
+    el.dataset.type = type;
+    el.hidden = false;
+  };
+
+  const setReportStatusMessage = (message = "", type = "success") => {
+    if (!els.reportStatusMessage) return;
+    if (!message) {
+      els.reportStatusMessage.textContent = "";
+      els.reportStatusMessage.removeAttribute("data-type");
+      els.reportStatusMessage.hidden = true;
+      return;
+    }
+    els.reportStatusMessage.textContent = message;
+    els.reportStatusMessage.dataset.type = type;
+    els.reportStatusMessage.hidden = false;
+  };
+
+  const multipartRequest = async (url, formData, method = "POST") => {
+    const response = await fetch(url, {
+      method,
+      credentials: "include",
+      body: formData,
+    });
+    if (!response.ok) {
+      let payload = null;
+      try {
+        payload = await response.json();
+      } catch (error) {
+        payload = null;
+      }
+      const message = payload?.message || response.statusText || "?遺욧퍕??쎈솭";
+      const err = new Error(message);
+      err.status = response.status;
+      throw err;
+    }
+    return response.json();
+  };
+
+  const ensureAuth = () => {
+    if (!state.user) {
+      notify("嚥≪뮄??紐꾩뵠 ?袁⑹뒄??몃빍??, "error");
+      throw new Error("AUTH_REQUIRED");
+    }
+  };
+
+  const formatCurrency = (value) => {
+    if (!Number.isFinite(Number(value))) return "-";
+    return new Intl.NumberFormat("ko-KR", {
+      style: "currency",
+      currency: "KRW",
+      maximumFractionDigits: 0,
+    }).format(Number(value));
+  };
+
+  const formatFileSize = (bytes) => {
+    const value = Number(bytes);
+    if (!Number.isFinite(value) || value <= 0) {
+      return "-";
+    }
+    if (value >= 1024 * 1024) {
+      return `${(value / 1024 / 1024).toFixed(2)} MB`;
+    }
+    if (value >= 1024) {
+      return `${(value / 1024).toFixed(1)} KB`;
+    }
+    return `${value} B`;
+  };
+
+  const escapeHtml = (value) =>
+    String(value ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+
+  const formatReputation = (value) => {
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric)) {
+      return 0;
+    }
+    return numeric;
+  };
+
+  const isPreviewableMime = (mimeType = "") =>
+    typeof mimeType === "string" &&
+    /^(image\/(jpe?g|png)|application\/pdf)$/i.test(mimeType);
+
+  const formatDateTime = (value) => {
+    if (!value) return "-";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "-";
+    return `${date.toLocaleDateString("ko-KR")} ${date
+      .toLocaleTimeString("ko-KR")
+      .replace(/\.\d+$/, "")}`;
+  };
+
+  const SETTINGS_DEFAULTS = {
+    theme: "light",
+    language: "ko",
+    timezone: "Asia/Seoul",
+    accentColor: "#2563eb",
+  };
+
+  const I18N = {
+    ko: {
+      "hero.title": "UniBid",
+      "hero.subtitle": "??ъ구?源놁뱽 癰귣똻???롫뮉 ??덈뮸?癒?┷ ??쇰뻻揶?野껋럥?????삸??,
+      "hero.swagger": "Swagger ?얜챷苑?,
+      "nav.home": "??,
+      "nav.account": "?④쑴??,
+      "nav.about": "???뻣",
+      "nav.auctions": "野껋럥??,
+      "nav.support": "?醫됲?夷??온?귐딆쁽",
+      "common.details": "?怨멸쉭癰귣떯由?,
+      "common.delete": "?????띾┛",
+      "common.report": "?醫됲??띾┛",
+      "common.ok": "?類ㅼ뵥",
+      "notify.login.success": "嚥≪뮄?????뤿???щ빍??",
+      "notify.logout.success": "嚥≪뮄??袁⑹뜍 ??뤿???щ빍??",
+      "notify.charge.success": "?겸뫗???뤿???щ빍??",
+      "notify.bid.success": "??녾컳???袁⑥┷??뤿???щ빍??",
+      "notify.like.success": "?곕뗄荑??됰뮸??덈뼄.",
+      "notify.report.submitted": "?醫됲у첎? ?臾믩땾??뤿???щ빍??",
+      "notify.auth.required": "嚥≪뮄??紐꾩뵠 ?袁⑹뒄??몃빍??",
+      "notify.preview.unavailable": "沃섎챶?곮퉪?용┛???????????곷뮸??덈뼄.",
+      "notify.preview.open.failed": "沃섎챶?곮퉪?용┛????????곷뮸??덈뼄.",
+      "dashboard.axis.x": "筌왖??,
+      "dashboard.axis.y": "揶쏆뮇??,
+      "account.title": "??????④쑴??,
+      "account.signup.title": "???뜚揶쎛??,
+      "account.signup.student": "??뉗쓰",
+      "account.signup.email": "??李??,
+      "account.signup.realName": "??살구",
+      "account.signup.password": "??쑬?甕곕뜇??,
+      "account.signup.submit": "???뜚揶쎛??,
+      "account.login.title": "嚥≪뮄???,
+      "account.login.student": "??뉗쓰",
+      "account.login.password": "??쑬?甕곕뜇??,
+      "account.login.submit": "嚥≪뮄???,
+      "account.profile.title": "???類ｋ궖",
+      "account.profile.update": "癰궰野?,
+      "account.profile.suggest": "?곕뗄荑?,
+      "account.logout": "嚥≪뮄??袁⑹뜍",
+      "settings.title": "??띻펾 ??쇱젟",
+      "settings.refresh": "??덉쨮?⑥쥙臾?,
+      "settings.reset": "?λ뜃由??,
+      "settings.theme": "???춳",
+      "settings.theme.light": "??깆뵠??,
+      "settings.theme.dark": "??쎄쾿",
+      "settings.theme.system": "??뽯뮞??,
+      "settings.language": "?紐꾨선",
+      "settings.language.ko": "??볥럢??,
+      "settings.language.en": "?怨몃선",
+      "settings.timezone": "???袁⒲?,
+      "settings.timezone.placeholder": "?? Asia/Seoul",
+      "settings.accent": "甕곌쑵????깃맒",
+      "settings.save": "????,
+      "settings.message.loaded": "??띻펾 ??쇱젟???븍뜄??遺용뮸??덈뼄.",
+      "settings.message.saved": "??띻펾 ??쇱젟?????貫由??됰뮸??덈뼄.",
+      "settings.message.reset": "??띻펾 ??쇱젟???λ뜃由?酉六??щ빍??",
+      "settings.message.error": "??띻펾 ??쇱젟 ??녿┛??餓???살첒揶쎛 獄쏆뮇源??됰뮸??덈뼄.",
+      "common.refresh": "??덉쨮?⑥쥙臾?,
+      "common.search": "野꺜??,
+      "common.page": "??륁뵠筌왖",
+      "common.load": "?븍뜄???븍┛",
+      "common.update": "揶쏄퉮??,
+      "common.all": "?袁⑷퍥",
+      "auction.create.title": "野껋럥???源낆쨯",
+      "auction.create.titleLabel": "??뺛걠",
+      "auction.create.description": "??살구",
+      "auction.create.price": "??뽰삂揶쎛 (KRW)",
+      "auction.create.tags": "??볥젃 (??노ご ?닌됲뀋)",
+      "auction.create.start": "??뽰삂 ??볦퍢",
+      "auction.create.end": "?ル굝利???볦퍢",
+      "auction.create.attach": "?癒?┷ 筌ｂ뫀? (???筌왖/PDF)",
+      "auction.create.submit": "野껋럥????밴쉐",
+      "auction.browser.title": "?袁⑷퍥 野껋럥??,
+      "auction.browser.status": "?怨밴묶",
+      "auction.browser.tag": "??볥젃",
+      "auction.browser.seller": "?癒?꼻??ID",
+      "auction.browser.empty": "?源낆쨯??野껋럥?볟첎? ??곷뮸??덈뼄.",
+      "auction.status.scheduled": "??뽰삂 ??됱젟",
+      "auction.status.active": "筌욊쑵六?餓?,
+      "auction.status.ended": "?ル굝利?,
+      "auction.status.cancelled": "?띯뫁??,
+      "auction.detail.title": "野껋럥???怨멸쉭",
+      "auction.detail.watch": "?온??踰묉에?,
+      "auction.detail.watchDisabled": "?온??踰묉에??븍뜃?",
+      "auction.detail.report": "?醫됲??띾┛",
+      "auction.detail.status": "?怨밴묶",
+      "auction.detail.currentPrice": "?袁⑹삺揶쎛",
+      "auction.detail.bidCount": "??녾컳 ??,
+      "auction.detail.countSuffix": "??,
+      "auction.detail.endsAt": "筌띾뜃而???볦퍟",
+      "auction.detail.watchers": "?온????,
+      "auction.detail.personSuffix": "筌?,
+      "auction.detail.bid": "??녾컳 疫뀀뜆釉?(KRW)",
+      "auction.detail.ownerCannotBid": "?癒?뻿???源낆쨯??野껋럥??癒?뮉 ??녾컳??????곷뮸??덈뼄.",
+      "auction.detail.ownerCannotWatch": "?癒?뻿??野껋럥????온??踰묉에?븍막 ????곷뮸??덈뼄.",
+      "auction.detail.ownerCannotReport": "?癒?뻿??野껋럥????醫됲??????곷뮸??덈뼄.",
+      "auction.detail.submit": "??녾컳??띾┛",
+      "auction.detail.selectFirst": "野껋럥???怨멸쉭???믪눘? ?醫뤾문??뤾쉭??",
+      "auction.detail.seller": "?癒?꼻??,
+      "auction.detail.sellerId": "ID",
+      "bids.mine.title": "????녾컳 筌뤴뫖以?,
+      "watchlist.title": "?온??野껋럥??,
+      "watchlist.empty": "?온??筌뤴뫖以????쑴堉??됰뮸??덈뼄.",
+      "myAuctions.empty": "?源낆쨯??野껋럥?볟첎? ??곷뮸??덈뼄.",
+      "myAuctions.title": "??? ?源낆쨯??野껋럥??,
+      "myAuctions.view": "?怨멸쉭癰귣떯由?,
+      "myAuctions.delete": "野껋럥???띯뫁??,
+      "myAuctions.deleteDisabled": "?띯뫁???븍뜃?",
+      "dashboard.activity": "??뺣짗 ?遺용튋",
+      "dashboard.activity.empty": "?怨쀬뵠?怨? ?븍뜄???삳뮉 餓λ쵐???덈뼄.",
+      "dashboard.activity.updated": "??뺣짗 ?遺용튋??揶쏄퉮???됰뮸??덈뼄.",
+      "dashboard.metric.bids": "??녾컳 ??쏅땾",
+      "dashboard.metric.listings": "?源낆쨯??野껋럥??,
+      "dashboard.metric.watch": "?온??筌띲끇窺",
+      "seller.title": "?癒?꼻??????뺣궖??,
+      "seller.empty": "?癒?꼻???類ｋ궖揶쎛 ??곷뮸??덈뼄.",
+      "seller.summary.total": "?袁⑷퍥 野껋럥??,
+      "seller.summary.revenue": "??筌띲끉??(?ル굝利?野껋럥??",
+      "seller.summary.reputation": "??뀀솇",
+      "seller.recent": "筌ㅼ뮄??野껋럥??,
+      "seller.purchases": "筌ㅼ뮄????덇컳??野껋럥??,
+      "seller.purchases.empty": "??덇컳??野껋럥?볟첎? ??곷뮸??덈뼄.",
+      "reputation.title": "??뀀솇 疫꿸퀡以?,
+      "reputation.empty": "?怨쀬뵠?怨? ??곷뮸??덈뼄.",
+      "preview.overlay.message": "?袁⑷퍥 ?癒?┷????녾컳 ?袁⑥┷ ???類ㅼ뵥??????됰뮸??덈뼄.",
+      "preview.placeholder": "沃섎챶?곮퉪????뵬???醫뤾문??뤾쉭??",
+      "preview.loading": "沃섎챶?곮퉪?용┛???븍뜄???삳뮉 餓λ쵐???덈뼄...",
+      "preview.unsupported": "沃섎챶?곮퉪?용┛??筌왖?癒곕릭筌왖 ??낅뮉 ???뵬 ?類ㅻ뻼??낅빍??",
+      "report.title": "?醫됲?獄?揶쏅Ŋ沅??遺욧퍕",
+      "admin.reports.list": "?醫됲?筌뤴뫖以?,
+      "admin.reports.resolve": "?醫됲?筌ｌ꼶??,
+      "admin.reports.reveal": "?醫롮뜚 ?類ㅼ뵥",
+      "admin.reports.revealButton": "?醫롮뜚 鈺곌퀬??,
+      "admin.audit.title": "揶쏅Ŋ沅?嚥≪뮄??,
+        "report.category.USER_CONDUCT": "???????깆맄",
+        "report.category.CONTENT": "?꾩꼹?쀯㎘?,
+        "report.category.FRAUD": "??由?,
+        "report.category.OTHER": "疫꿸퀬?",
+        "report.status.PENDING": "??疫?,
+        "report.status.RESOLVED": "??욧퍙??,
+        "report.status.DISMISSED": "疫꿸퀗而??,
+      },
+      en: {
+      "hero.title": "UniBid",
+      "hero.subtitle": "Realtime auction platform for study materials with anonymity.",
+      "hero.swagger": "Swagger Docs",
+      "nav.home": "Home",
+      "nav.account": "Account",
+      "nav.about": "About",
+      "nav.auctions": "Auctions",
+      "nav.support": "Support & Admin",
+      "common.details": "Details",
+      "common.delete": "Delete",
+      "common.report": "Report",
+      "common.ok": "OK",
+      "notify.login.success": "Logged in.",
+      "notify.logout.success": "Logged out.",
+      "notify.charge.success": "Charged successfully.",
+      "notify.bid.success": "Bid placed.",
+      "notify.like.success": "Liked.",
+      "notify.report.submitted": "Report submitted.",
+      "notify.auth.required": "Login required.",
+      "notify.preview.unavailable": "Preview is unavailable.",
+      "notify.preview.open.failed": "Failed to open preview.",
+      "dashboard.axis.x": "Metric",
+      "dashboard.axis.y": "Count",
+      "account.title": "User Account",
+      "account.signup.title": "Sign Up",
+      "account.signup.student": "Student ID",
+      "account.signup.email": "Email",
+      "account.signup.realName": "Real Name",
+      "account.signup.password": "Password",
+      "account.signup.submit": "Sign Up",
+      "account.login.title": "Log In",
+      "account.login.student": "Student ID",
+      "account.login.password": "Password",
+      "account.login.submit": "Log In",
+      "account.profile.title": "My Profile",
+      "account.profile.update": "Update",
+      "account.profile.suggest": "Suggest",
+      "account.logout": "Log Out",
+      "settings.title": "Preferences",
+      "settings.refresh": "Reload",
+      "settings.reset": "Reset",
+      "settings.theme": "Theme",
+      "settings.theme.light": "Light",
+      "settings.theme.dark": "Dark",
+      "settings.theme.system": "System",
+      "settings.language": "Language",
+      "settings.language.ko": "Korean",
+      "settings.language.en": "English",
+      "settings.timezone": "Time Zone",
+      "settings.timezone.placeholder": "e.g. Asia/Seoul",
+      "settings.accent": "Button Color",
+      "settings.save": "Save",
+      "settings.message.loaded": "Settings loaded.",
+      "settings.message.saved": "Settings have been saved.",
+      "settings.message.reset": "Settings reset to default.",
+      "settings.message.error": "Failed to sync settings.",
+      "common.refresh": "Refresh",
+      "common.search": "Search",
+      "common.page": "Page",
+      "common.load": "Load",
+      "common.update": "Update",
+      "common.all": "All",
+      "auction.create.title": "Create Auction",
+      "auction.create.titleLabel": "Title",
+      "auction.create.description": "Description",
+      "auction.create.price": "Starting Price (KRW)",
+      "auction.create.tags": "Tags (comma separated)",
+      "auction.create.start": "Start Time",
+      "auction.create.end": "End Time",
+      "auction.create.attach": "Attachments (Image/PDF)",
+      "auction.create.submit": "Create Auction",
+      "auction.browser.title": "All Auctions",
+      "auction.browser.status": "Status",
+      "auction.browser.tag": "Tag",
+      "auction.browser.seller": "Seller ID",
+      "auction.browser.empty": "No auctions available.",
+      "auction.status.scheduled": "Scheduled",
+      "auction.status.active": "Active",
+      "auction.status.ended": "Ended",
+      "auction.status.cancelled": "Cancelled",
+      "auction.detail.title": "Auction Detail",
+      "auction.detail.watch": "Watch",
+      "auction.detail.watchDisabled": "Watch Disabled",
+      "auction.detail.report": "Report",
+      "auction.detail.status": "Status",
+      "auction.detail.currentPrice": "Current Price",
+      "auction.detail.bidCount": "Bid Count",
+      "auction.detail.countSuffix": "bids",
+      "auction.detail.endsAt": "Ends At",
+      "auction.detail.watchers": "Watchers",
+      "auction.detail.personSuffix": "users",
+      "auction.detail.bid": "Bid Amount (KRW)",
+      "auction.detail.ownerCannotBid": "You cannot bid on your own auction.",
+      "auction.detail.ownerCannotWatch": "You cannot watch your own auction.",
+      "auction.detail.ownerCannotReport": "You cannot report your own auction.",
+      "auction.detail.submit": "Place Bid",
+      "auction.detail.selectFirst": "Select an auction first.",
+      "auction.detail.seller": "Seller",
+      "auction.detail.sellerId": "ID",
+      "bids.mine.title": "My Bid Activity",
+      "watchlist.title": "Watchlist",
+      "watchlist.empty": "Your watchlist is empty.",
+      "myAuctions.empty": "No auctions registered.",
+      "myAuctions.title": "My Listings",
+      "myAuctions.view": "View details",
+      "myAuctions.delete": "Cancel auction",
+      "myAuctions.deleteDisabled": "Cannot cancel",
+      "dashboard.activity": "Activity Overview",
+      "dashboard.activity.empty": "Loading statistics...",
+      "dashboard.activity.updated": "Activity overview refreshed.",
+      "dashboard.metric.bids": "Bids",
+      "dashboard.metric.listings": "Listings",
+      "dashboard.metric.watch": "Watchlist",
+      "seller.title": "Seller Dashboard",
+      "seller.empty": "No seller information.",
+      "seller.summary.total": "Total Auctions",
+      "seller.summary.revenue": "Revenue (ended)",
+      "seller.summary.reputation": "Reputation",
+      "seller.recent": "Recent Listings",
+      "seller.purchases": "Recent Purchases",
+      "seller.purchases.empty": "No winning auctions yet.",
+      "reputation.title": "Reputation History",
+      "reputation.empty": "No reputation data.",
+      "preview.overlay.message": "Full content unlocks after a successful bid.",
+      "preview.placeholder": "Choose a file to preview.",
+      "preview.loading": "Loading preview...",
+      "preview.unsupported": "Preview is not available for this file type.",
+      "report.title": "Reports & Audits",
+      "admin.reports.list": "Report List",
+      "admin.reports.resolve": "Resolve Report",
+      "admin.reports.reveal": "Reveal Identity",
+      "admin.reports.revealButton": "Reveal",
+        "admin.audit.title": "Audit Logs",
+        "report.category.USER_CONDUCT": "User conduct",
+        "report.category.CONTENT": "Content",
+        "report.category.FRAUD": "Fraud",
+        "report.category.OTHER": "Other",
+        "report.status.PENDING": "Pending",
+        "report.status.RESOLVED": "Resolved",
+        "report.status.DISMISSED": "Dismissed",
+      },
+    };
+
+    const getActiveLanguage = () => {
+      // Language switching disabled: always use Korean
+      return "ko";
+    };
+
+  const t = (key, fallback = "") => {
+    const lang = getActiveLanguage();
+    const dict = I18N[lang] || I18N.ko;
+    return dict[key] || fallback;
+  };
+
+    const formatReportCategory = (value) => {
+      // Prefer i18n dictionary when available
+      try {
+        const key = String(value || "OTHER").toUpperCase();
+        const translated = t(`report.category.${key}`, "");
+        if (translated) return translated;
+      } catch (_) {}
+      const map = {
+      USER_CONDUCT: "???????깆맄 ?袁⑥뺘",
+      CONTENT: "?꾩꼹?쀯㎘??얜챷??,
+      FRAUD: "??由?夷?椰꾧퀡???袁⑥뺘",
+      OTHER: "疫꿸퀬?",
+    };
+    return map[value] || value || "-";
+  };
+
+    const formatReportStatus = (value) => {
+      // Prefer i18n dictionary when available
+      try {
+        const key = String(value || "PENDING").toUpperCase();
+        const translated = t(`report.status.${key}`, "");
+        if (translated) return translated;
+      } catch (_) {}
+      const map = {
+      PENDING: "??疫?,
+      RESOLVED: "筌ｌ꼶???袁⑥┷",
+      DISMISSED: "疫꿸퀗而?,
+    };
+    return map[value] || value || "-";
+  };
+
+  const normaliseAuctionId = (value) =>
+    value === undefined || value === null ? "" : String(value);
+
+  const applyPatchToAuctionList = (items, auctionId, patch) => {
+    if (!Array.isArray(items)) {
+      return false;
+    }
+    let updated = false;
+    for (let index = 0; index < items.length; index += 1) {
+      const candidate = items[index];
+      const candidateId = normaliseAuctionId(candidate?.id ?? candidate?._id);
+      if (candidateId !== auctionId) {
+        continue;
+      }
+      items[index] = { ...candidate, ...patch };
+      updated = true;
+    }
+    return updated;
+  };
+
+  const patchAuctionCollections = (auctionId, patch) => {
+    const result = { auctions: false, watchlist: false };
+    if (state.auctions && Array.isArray(state.auctions.items)) {
+      result.auctions =
+        applyPatchToAuctionList(state.auctions.items, auctionId, patch) ||
+        result.auctions;
+    } else if (Array.isArray(state.auctions)) {
+      result.auctions =
+        applyPatchToAuctionList(state.auctions, auctionId, patch) || result.auctions;
+    }
+    result.watchlist =
+      applyPatchToAuctionList(state.watchlist, auctionId, patch) ||
+      result.watchlist;
+    return result;
+  };
+
+  const prependBid = (bids = [], bid, limit = 10) => {
+    if (!bid) {
+      return bids;
+    }
+    const next = [bid, ...(Array.isArray(bids) ? bids : [])];
+    if (next.length > limit) {
+      next.length = limit;
+    }
+    return next;
+  };
+
+  const toggleAuthUI = (isAuthenticated) => {
+    const disableGroup = (el, disabled) => {
+      if (!el) return;
+      el.querySelectorAll("input, textarea, button, select").forEach((child) => {
+        if (child.dataset.ignoreAuth === "true") return;
+        child.disabled = disabled;
+      });
+    };
+
+    disableGroup(els.createAuctionForm, !isAuthenticated);
+    disableGroup(els.nicknameForm, !isAuthenticated);
+    if (els.logoutBtn) {
+      els.logoutBtn.disabled = !isAuthenticated;
+    }
+    if (els.suggestNicknameBtn) {
+      els.suggestNicknameBtn.disabled = !isAuthenticated;
+    }
+    if (els.refreshWatchlistBtn) {
+      els.refreshWatchlistBtn.disabled = !isAuthenticated;
+    }
+    if (els.refreshMyBidsBtn) {
+      els.refreshMyBidsBtn.disabled = !isAuthenticated;
+    }
+    if (els.refreshReputationBtn) {
+      els.refreshReputationBtn.disabled = !isAuthenticated;
+    }
+    if (els.refreshSellerBtn) {
+      els.refreshSellerBtn.disabled = !isAuthenticated;
+    }
+    if (els.refreshDashboardBtn) {
+      els.refreshDashboardBtn.disabled = !isAuthenticated;
+    }
+    if (els.reportForm) {
+      disableGroup(els.reportForm, !isAuthenticated);
+    }
+    if (els.reportCurrentAuctionBtn) {
+      els.reportCurrentAuctionBtn.disabled = !isAuthenticated;
+    }
+    if (els.prefillReportBtn) {
+      els.prefillReportBtn.disabled = !isAuthenticated;
+    }
+    if (els.settingsForm) {
+      disableGroup(els.settingsForm, !isAuthenticated);
+    }
+    if (els.reloadSettingsBtn) {
+      els.reloadSettingsBtn.disabled = !isAuthenticated;
+    }
+    if (els.resetSettingsBtn) {
+      els.resetSettingsBtn.disabled = !isAuthenticated;
+    }
+    if (els.settingsStatus && !isAuthenticated) {
+      els.settingsStatus.hidden = true;
+    }
+  };
+
+  let currentPreviewUrl = null;
+
+  const openPreviewModal = (title) => {
+    if (!els.previewModal) {
+      return;
+    }
+    if (currentPreviewUrl) {
+      URL.revokeObjectURL(currentPreviewUrl);
+      currentPreviewUrl = null;
+    }
+    if (els.previewTitle) {
+      els.previewTitle.textContent = title || "筌ｂ뫀? 沃섎챶?곮퉪?용┛";
+    }
+    els.previewModal.hidden = false;
+    document.body.classList.add("modal-open");
+  };
+
+  const setPreviewContent = (html) => {
+    if (!els.previewBody) {
+      return;
+    }
+    els.previewBody.innerHTML = html;
+  };
+
+  const resetPreviewContent = () => {
+    setPreviewContent(
+      `<p class="preview-status">${t("preview.placeholder", "沃섎챶?곮퉪????뵬???醫뤾문??뤾쉭??")}</p>`
+    );
+  };
+
+  const closeAttachmentPreview = () => {
+    if (!els.previewModal) {
+      return;
+    }
+    els.previewModal.hidden = true;
+    document.body.classList.remove("modal-open");
+    resetPreviewContent();
+    if (currentPreviewUrl) {
+      URL.revokeObjectURL(currentPreviewUrl);
+      currentPreviewUrl = null;
+    }
+  };
+
+  const openAttachmentPreviewFromBlob = (blob, { mimeType, originalName }) => {
+    if (!els.previewBody) {
+      return;
+    }
+    if (currentPreviewUrl) {
+      URL.revokeObjectURL(currentPreviewUrl);
+      currentPreviewUrl = null;
+    }
+    const blobUrl = URL.createObjectURL(blob);
+    currentPreviewUrl = blobUrl;
+    const safeName = escapeHtml(originalName || "嶺뚳퐘維? 亦껋꼶梨?怨?돦??⒱뵛");
+    const overlayMessage = t(
+      "preview.overlay.message",
+      "?袁⑷퍥 ?癒?┷????녾컳 ?袁⑥┷ ???類ㅼ뵥??????됰뮸??덈뼄."
+    );
+    let content = `<p class="preview-status">${t(
+      "preview.unsupported",
+      "沃섎챶?곮퉪?용┛??筌왖?癒곕릭筌왖 ??낅뮉 ???뵬 ?類ㅻ뻼??낅빍??"
+    )}</p>`;
+    if (/^image\//i.test(mimeType)) {
+      content = `
+        <div class="preview-content">
+          <img src="${blobUrl}" alt="${safeName}" />
+          <div class="preview-overlay"><p>${overlayMessage}</p></div>
+        </div>`;
+    } else if (/^application\/pdf$/i.test(mimeType)) {
+      content = `
+        <div class="preview-content">
+          <iframe src="${blobUrl}#page=1&view=FitH" title="${safeName}"></iframe>
+          <div class="preview-overlay"><p>${overlayMessage}</p></div>
+        </div>`;
+    }
+    setPreviewContent(content);
+  };
+
+  const renderProfile = () => {
+    if (!els.profileInfo) return;
+    if (!state.user) {
+      els.profileInfo.innerHTML = `
+        <dt>?怨밴묶</dt>
+        <dd>嚥≪뮄????袁⑹뒄</dd>
+      `;
+      toggleAuthUI(false);
+      return;
+    }
+
+    toggleAuthUI(true);
+    if (els.nicknameInput) {
+      els.nicknameInput.value = state.user.nickname || "";
+    }
+    const recent =
+      state.user.recentReputationEvents?.map(
+        (event) =>
+          `<li>${formatDateTime(event.created_at)} - ${event.reason} (${event.delta > 0 ? "+" : ""}${event.delta}) ??{event.resulting_score}</li>`
+      ) ?? [];
+
+    const balanceLine = `<dt>?遺용만</dt><dd>${formatCurrency(state.user.balance || 0)}</dd>`;
+    els.profileInfo.innerHTML = `
+      <dt>??ъ구 ??곌퐬??/dt>
+      <dd>${state.user.nickname} (??뀀솇 ${formatReputation(state.user.reputation)})</dd>
+      ${balanceLine}
+      <dt>?온?귐딆쁽 ???</dt>
+      <dd>${state.user.isAdmin ? "?酉귦닔 ?온?귐딆쁽" : "??곗뺘 ?????}</dd>
+      <dt>筌ㅼ뮄????뀀솇 ??源??/dt>
+      <dd>
+        ${
+          recent.length > 0
+            ? `<ul class="simple-list">${recent.join("")}</ul>`
+            : "疫꿸퀡以???곸벉"
+        }
+      </dd>
+    `;
+  };
+
+const renderSettings = () => {
+  if (!els.settingsForm) return;
+  const form = els.settingsForm;
+  if (!state.user || !state.settings) {
+    form.reset();
+    applyTheme(SETTINGS_DEFAULTS.theme, SETTINGS_DEFAULTS.accentColor);
+    applyLanguage(SETTINGS_DEFAULTS.language);
+    if (els.settingsStatus) {
+      els.settingsStatus.hidden = true;
+    }
+    return;
+  }
+  const data = {
+    ...SETTINGS_DEFAULTS,
+    ...state.settings,
+  };
+
+    const themeSelect = form.querySelector('select[name="theme"]');
+    const languageSelect = form.querySelector('select[name="language"]');
+    const timezoneInput = form.querySelector('input[name="timezone"]');
+    const accentColorInput = form.querySelector('input[name="accentColor"]');
+
+    if (themeSelect) themeSelect.value = data.theme || SETTINGS_DEFAULTS.theme;
+    if (languageSelect) languageSelect.value = data.language || SETTINGS_DEFAULTS.language;
+    if (timezoneInput) timezoneInput.value = data.timezone || SETTINGS_DEFAULTS.timezone;
+    if (accentColorInput) accentColorInput.value = data.accentColor || SETTINGS_DEFAULTS.accentColor;
+
+  applyTheme(data.theme, data.accentColor);
+  applyLanguage(data.language);
+  if (els.settingsStatus) {
+    els.settingsStatus.hidden = true;
+  }
+};
+
+const showSettingsStatus = (messageKey, type = "info") => {
+  if (!els.settingsStatus) return;
+  if (!messageKey) {
+    els.settingsStatus.hidden = true;
+    return;
+  }
+  els.settingsStatus.textContent = t(messageKey, messageKey);
+  els.settingsStatus.dataset.type = type;
+  els.settingsStatus.hidden = false;
+};
+
+  const loadSettings = async (showToast = false) => {
+    if (!state.user) {
+      state.settings = null;
+      if (els.settingsForm) {
+        renderSettings();
+        showSettingsStatus("", "info");
+      }
+      applyTheme(SETTINGS_DEFAULTS.theme, SETTINGS_DEFAULTS.accentColor);
+      applyLanguage(SETTINGS_DEFAULTS.language);
+      return;
+    }
+    try {
+      const settings = await jsonRequest("/user/settings");
+      state.settings = settings;
+      if (els.settingsForm) {
+        renderSettings();
+        if (showToast) {
+          showSettingsStatus("settings.message.loaded", "success");
+        } else {
+          showSettingsStatus("", "info");
+        }
+      }
+      applyTheme(settings.theme, settings.accentColor);
+      applyLanguage(settings.language);
+    } catch (error) {
+      state.settings = null;
+      if (els.settingsForm) {
+        renderSettings();
+        showSettingsStatus("settings.message.error", "error");
+      }
+      applyTheme(SETTINGS_DEFAULTS.theme, SETTINGS_DEFAULTS.accentColor);
+      applyLanguage(SETTINGS_DEFAULTS.language);
+    }
+  };
+
+  const submitSettings = async (event) => {
+    event.preventDefault();
+    ensureAuth();
+    if (!els.settingsForm) return;
+    const form = els.settingsForm;
+      const payload = {
+        theme: form.elements.theme.value,
+        language: form.elements.language ? form.elements.language.value : SETTINGS_DEFAULTS.language,
+        timezone: form.elements.timezone ? (form.elements.timezone.value.trim() || SETTINGS_DEFAULTS.timezone) : SETTINGS_DEFAULTS.timezone,
+        accentColor: form.elements.accentColor.value || SETTINGS_DEFAULTS.accentColor,
+      };
+    try {
+      const settings = await jsonRequest("/user/settings", {
+        method: state.settings ? "PUT" : "POST",
+        body: payload,
+      });
+      state.settings = settings;
+      renderSettings();
+      showSettingsStatus("settings.message.saved", "success");
+      applyTheme(settings.theme, settings.accentColor);
+      applyLanguage(settings.language);
+    } catch (error) {
+      showSettingsStatus("settings.message.error", "error");
+    }
+  };
+
+  const resetSettings = async () => {
+    try {
+      ensureAuth();
+    } catch (error) {
+      return;
+    }
+    try {
+      const settings = await jsonRequest("/user/settings", { method: "DELETE" });
+      state.settings = settings;
+      renderSettings();
+      showSettingsStatus("settings.message.reset", "success");
+      applyTheme(settings.theme, settings.accentColor);
+      applyLanguage(settings.language);
+    } catch (error) {
+      showSettingsStatus("settings.message.error", "error");
+    }
+  };
+
+  const reloadSettings = async () => {
+    await loadSettings(true);
+  };
+
+  const setAccentColor = (color) => {
+    const root = document.body; // override theme vars even in dark mode
+    let normalized = (color || SETTINGS_DEFAULTS.accentColor).trim();
+    if (!/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(normalized)) {
+      normalized = SETTINGS_DEFAULTS.accentColor;
+    }
+    root.style.setProperty("--color-primary", normalized);
+    root.style.setProperty("--color-primary-dark", deriveDarker(normalized));
+  };
+
+  const deriveDarker = (hex) => {
+    let value = hex.replace("#", "").trim();
+    if (value.length === 3) {
+      value = value
+        .split("")
+        .map((char) => char + char)
+        .join("");
+    }
+    const num = parseInt(value, 16);
+    if (Number.isNaN(num)) {
+      return hex;
+    }
+    const r = Math.max(0, Math.floor(((num >> 16) & 255) * 0.85));
+    const g = Math.max(0, Math.floor(((num >> 8) & 255) * 0.85));
+    const b = Math.max(0, Math.floor((num & 255) * 0.85));
+    const darker = (1 << 24) + (r << 16) + (g << 8) + b;
+    return `#${darker.toString(16).slice(1)}`;
+  };
+
+    const applyTheme = (themeValue, accentColor) => {
+      const theme = themeValue || SETTINGS_DEFAULTS.theme;
+      const body = document.body;
+      body.classList.remove("theme-light", "theme-dark");
+      const resolveTheme = (value) => {
+        if (value === "system") {
+          return window.matchMedia("(prefers-color-scheme: dark)").matches
+            ? "dark"
+            : "light";
+        }
+        return value;
+      };
+      const resolved = resolveTheme(theme);
+      body.classList.add(`theme-${resolved}`);
+      setAccentColor(accentColor || SETTINGS_DEFAULTS.accentColor);
+      // Re-render dashboard chart to apply theme-aware axis/tick colors
+      try {
+        if (typeof renderDashboardChart === "function") {
+          renderDashboardChart();
+        }
+      } catch (_) {}
+    };
+
+    const applyLanguage = (languageValue) => {
+      // Language switching disabled: force Korean regardless of input
+      const lang = "ko";
+      document.documentElement.setAttribute("lang", lang);
+      const dictionary = I18N[lang] || I18N.ko;
+      document.querySelectorAll("[data-i18n]").forEach((el) => {
+        const key = el.dataset.i18n;
+        if (!key) return;
+        const text = dictionary[key];
+        if (typeof text === "string") {
+          el.textContent = text;
+        }
+      });
+      if (els.settingsForm && els.settingsForm.elements.timezone) {
+        const tzPlaceholder =
+          dictionary["settings.timezone.placeholder"] || I18N.en["settings.timezone.placeholder"];
+        els.settingsForm.elements.timezone.placeholder = tzPlaceholder;
+      }
+      // Re-render dynamic views so programmatic strings switch language
+        try {
+          if (typeof renderProfile === "function") renderProfile();
+          if (typeof renderWatchlist === "function") renderWatchlist();
+          if (typeof renderMyBids === "function") renderMyBids();
+          if (typeof renderReputation === "function") renderReputation();
+          if (typeof renderSeller === "function") renderSeller();
+          if (typeof renderDashboardChart === "function") renderDashboardChart();
+          // Avoid calling renderSettings here to prevent applyLanguage <-> renderSettings loop
+          if (typeof renderAuctionDetail === "function") renderAuctionDetail();
+        } catch (_) {}
+    };
+
+  const loadProfile = async (showToast = false) => {
+    try {
+      const profile = await jsonRequest("/user/profile");
+      state.user = profile;
+      renderProfile();
+      if (showToast) {
+        notify("?袁⑥쨮?袁⑹뱽 ?븍뜄??遺용뮸??덈뼄.");
+      }
+      const followUpTasks = [];
+      if (els.watchlistContainer || els.toggleWatchBtn) {
+        followUpTasks.push(loadWatchlist());
+      }
+      if (els.myBidsContainer) {
+        followUpTasks.push(loadMyBids("ONGOING"));
+      }
+      if (els.reputationLog) {
+        followUpTasks.push(loadReputation());
+      }
+      if (els.sellerSummary || els.myAuctionsContainer) {
+        followUpTasks.push(loadSellerDashboard());
+      }
+      if (els.recentViewedContainer) {
+        followUpTasks.push(loadRecentViewed());
+      }
+      followUpTasks.push(loadDashboardStats(showToast));
+      followUpTasks.push(loadSettings(showToast));
+      await Promise.all(followUpTasks);
+    } catch (error) {
+      if (error.status === 401) {
+        state.user = null;
+        renderProfile();
+        state.settings = null;
+        renderSettings();
+        state.watchlist = [];
+        renderWatchlist();
+        state.myBids = { items: [], total: 0, page: 1, pageSize: 10 };
+        renderMyBids();
+        state.seller = null;
+        renderSeller();
+        state.dashboard = null;
+        renderDashboardChart();
+        applyTheme(SETTINGS_DEFAULTS.theme, SETTINGS_DEFAULTS.accentColor);
+        applyLanguage(SETTINGS_DEFAULTS.language);
+        return;
+      }
+      notify(error.message, "error");
+    }
+  };
+
+  const renderAuctions = () => {
+    if (!els.auctionsList) return;
+    const auctionsData = state.auctions || {};
+    const items = Array.isArray(auctionsData)
+      ? auctionsData
+      : Array.isArray(auctionsData.items)
+      ? auctionsData.items
+      : [];
+  if (!items.length) {
+    els.auctionsList.classList.add("empty");
+    els.auctionsList.innerHTML = `<p>${t("auction.browser.empty", "?源낆쨯??野껋럥?볟첎? ??곷뮸??덈뼄.")}</p>`;
+    return;
+  }
+    els.auctionsList.classList.remove("empty");
+    els.auctionsList.innerHTML = items
+      .map((auction) => {
+        const auctionId = (auction.id ?? auction._id ?? "").toString();
+        const currentPrice =
+          auction.currentPrice ?? auction.current_price ?? auction.latestBid ?? auction.startingPrice;
+        const status = auction.status ?? auction.auctionStatus ?? "-";
+        const sellerInfo = auction.sellerNickname
+          ? `<span>?癒?꼻??${auction.sellerNickname} (??뀀솇 ${formatReputation(
+              auction.sellerReputation
+            )})</span>`
+          : "";
+        const sellerUserId =
+          auction.sellerUserId ?? auction.seller_user_id ?? auction.seller?.id ?? null;
+        const isOwner =
+          state.user && sellerUserId !== null
+            ? Number(state.user.id) === Number(sellerUserId)
+            : false;
+        const isWatching = auctionId
+          ? state.watchlist.some(
+              (item) => (item && (item.id ?? item._id) ? String(item.id ?? item._id) : "") === auctionId
+            )
+          : false;
+        const bidCount =
+          auction.bidCount ?? auction.bid_count ?? auction.totalBids ?? auction.bids ?? undefined;
+        const endAt = auction.endAt ?? auction.end_at ?? auction.endsAt;
+        const tags = Array.isArray(auction.tags) ? auction.tags : [];
+        const tagsMarkup =
+          tags.length > 0
+            ? `<div class="auction-tags">${tags
+                .slice(0, 6)
+                .map((t) => `<span class=\"tag\">#${escapeHtml(t)}</span>`)
+                .join(" ")}</div>`
+            : "";
+        const recommendLine = typeof auction.likeCount === 'number'
+          ? `<span>?곕뗄荑? ${auction.likeCount}</span>`
+          : "";
+        const description = auction.description ?? "";
+
+        const hasReco = typeof auction.likeCount === 'number' && auction.likeCount > 0;
+        const recoBadge = hasReco ? `<span class="status-pill" style="margin-left:.5rem;">?곕뗄荑?/span>` : "";
+        return `
+          <article class="card auction-card" data-auction-id="${auctionId}">
+            <h3>${auction.title ?? "??뺛걠 ??곸벉"} ${recoBadge}</h3>
+            <div class="auction-meta">
+              <span>?怨밴묶: ${status}</span>
+              <span>?袁⑹삺揶쎛: ${formatCurrency(currentPrice)}</span>
+              ${sellerInfo}
+              ${bidCount !== undefined ? `<span>??녾컳 ?? ${bidCount}</span>` : ""}
+              ${recommendLine}
+              ${endAt ? `<span>筌띾뜃而? ${formatDateTime(endAt)}</span>` : ""}
+              ${tagsMarkup}
+            </div>
+            ${description ? `<p>${description}</p>` : ""}
+            ${
+              auctionId
+                ? `<div class="auction-action-buttons">
+                    <button type="button" class="details-btn" data-auction-id="${auctionId}">?怨멸쉭癰귣떯由?/button>
+                    ${
+                      isOwner
+                        ? `<button type="button" class="watch-btn" data-auction-id="${auctionId}" disabled data-ignore-auth="true">??野껋럥??/button>`
+                        : `<button type="button" class="watch-btn" data-auction-id="${auctionId}">
+                            ${isWatching ? "?온????곸젫" : "?온??踰묉에?}
+                          </button>`
+                    }
+                  </div>`
+                : ""
+            }
+          </article>
+        `;
+      })
+      .join("");
+  };
+
+  const loadAuctions = async (overrideFilters) => {
+    const filters = { ...state.filters, ...(overrideFilters || {}) };
+    const params = new URLSearchParams();
+    Object.entries(filters).forEach(([key, value]) => {
+      if (value === undefined || value === null || value === "") return;
+      params.append(key, value);
+    });
+    try {
+      const search = params.toString();
+      const endpoint = search ? `/auction/all?${search}` : "/auction/all";
+      const data = await jsonRequest(endpoint);
+      const items = Array.isArray(data)
+        ? data
+        : Array.isArray(data?.items)
+        ? data.items
+        : Array.isArray(data?.data)
+        ? data.data
+        : [];
+      state.filters = filters;
+      state.auctions = {
+        items,
+        total: typeof data?.total === "number" ? data.total : items.length,
+        page: typeof data?.page === "number" ? data.page : filters.page,
+        pageSize: typeof data?.pageSize === "number" ? data.pageSize : filters.pageSize,
+      };
+      renderAuctions();
+    } catch (error) {
+      notify(error.message, "error");
+    }
+  };
+
+  const renderAuctionDetail = () => {
+    if (!els.auctionDetail) return;
+    const auction = state.selectedAuction;
+    closeAttachmentPreview();
+    if (!auction) {
+      els.auctionDetail.hidden = true;
+      return;
+    }
+    els.auctionDetail.hidden = false;
+    const now = Date.now();
+    const endTime = auction.endAt ? new Date(auction.endAt).getTime() : null;
+    const isEnded = auction.status === "ended" || Boolean(endTime && endTime <= now);
+    const isOwner = state.user && Number(state.user.id) === Number(auction.sellerUserId);
+    const statusLabel = t("auction.detail.status", "?怨밴묶");
+    const sellerLabel = t("auction.detail.seller", "?癒?꼻??);
+    const sellerIdLabel = t("auction.detail.sellerId", "ID");
+    const bidLabel = t("auction.detail.bid", "??녾컳 疫뀀뜆釉?(KRW)");
+    els.detailTitle.textContent = auction.title;
+    els.detailInfo.innerHTML = `
+      <dt>${statusLabel}</dt><dd>${auction.status}</dd>
+      <dt>${sellerLabel}</dt><dd>${auction.sellerNickname} (${sellerIdLabel}: ${auction.sellerUserId}, ${
+      t("seller.summary.reputation", "??뀀솇")
+    } ${formatReputation(auction.sellerReputation)})</dd>
+      <dt>${t("auction.detail.currentPrice", "?袁⑹삺揶쎛")}</dt><dd>${formatCurrency(
+        auction.currentPrice
+      )}</dd>
+      <dt>${t("auction.detail.bidCount", "??녾컳 ??)}</dt><dd>${auction.bidCount} ${t(
+      "auction.detail.countSuffix",
+      "??
+    )}</dd>
+      <dt>${t("auction.detail.startsAt", "??뽰삂 ??볦퍢")}</dt><dd>${formatDateTime(auction.startAt)}</dd>
+      <dt>${t("auction.detail.endsAt", "筌띾뜃而???볦퍢")}</dt><dd>${formatDateTime(auction.endAt)}</dd>
+      <dt>${t("auction.detail.watchers", "?온????)}</dt><dd>${auction.watchersCount ?? 0} ${t(
+      "auction.detail.personSuffix",
+      "筌?
+    )}</dd>
+      <dt>?곕뗄荑??/dt><dd>${typeof auction.likeCount === 'number' ? auction.likeCount : 0}</dd>
+      ${
+        auction.winnerNickname
+          ? `<dt>筌ㅼ뮄????녾컳??/dt><dd>${auction.winnerNickname} (??뀀솇 ${formatReputation(
+              auction.winnerReputation
+            )})</dd>`
+          : ""
+      }
+      <dt>??볥젃</dt><dd>${(auction.tags || []).map((tag) => `#${tag}`).join(" ") || "??곸벉"}</dd>
+    `;
+
+    // Recommend toggle hidden in detail view
+    const showRecommend = false;
+    const container = els.detailInfo.parentElement;
+    if (container) {
+      let btn = container.querySelector('#recommend-toggle-btn');
+      if (showRecommend) {
+        if (!btn) {
+          btn = document.createElement('button');
+          btn.id = 'recommend-toggle-btn';
+          btn.type = 'button';
+          btn.textContent = '?곕뗄荑??띾┛';
+          btn.style.marginTop = '0.5rem';
+          container.appendChild(btn);
+          btn.addEventListener('click', async () => {
+            try { ensureAuth(); } catch { return; }
+            const currentlyOn = btn.dataset.state === 'on';
+            const next = !currentlyOn;
+            try {
+              const res = await jsonRequest(`/auction/${auction.id}/recommend`, {
+                method: 'PUT',
+                body: { recommended: next },
+              });
+              notify(next ? '?곕뗄荑??됰뮸??덈뼄.' : '?곕뗄荑???띯뫁???됰뮸??덈뼄.');
+              // We don't have per-user state; track local toggle and reload lists
+              btn.dataset.state = next ? 'on' : 'off';
+              btn.textContent = next ? '?곕뗄荑??띯뫁?? : '?곕뗄荑??띾┛';
+              await loadAuctions();
+            } catch (e) {
+              notify(e.message || '?곕뗄荑??怨밴묶??癰궰野껋?釉?????곷뮸??덈뼄.', 'error');
+            }
+          });
+        }
+      } else if (btn) {
+        btn.remove();
+      }
+    }
+
+    if (els.detailAttachments) {
+      const attachments = Array.isArray(auction.attachments) ? auction.attachments : [];
+      if (attachments.length === 0) {
+        els.detailAttachments.innerHTML = `<li>筌ｂ뫀? ?癒?┷ ??곸벉</li>`;
+        if (els.attachmentWarning) {
+          els.attachmentWarning.hidden = true;
+        }
+      } else {
+        const disableDownloads = !auction.canDownloadAttachments; // allow preview regardless; keep download disabled if not allowed
+        if (els.attachmentWarning) {
+          els.attachmentWarning.textContent =  "??녾컳 ?袁⑸퓠筌????뵬????쇱뒲嚥≪뮆諭??????됰뮸??덈뼄.";
+          els.attachmentWarning.hidden = !disableDownloads;
+        }
+        els.detailAttachments.innerHTML = attachments
+          .map((attachment) => {
+            const downloadUrl = `/auction/${auction.id}/attachments/${attachment.id}`;
+            const previewUrl = `/auction/${auction.id}/attachments/${attachment.id}/preview`;
+            const mimeType = attachment.mimeType || "";
+            const sizeLabel = formatFileSize(attachment.size);
+            const previewable = isPreviewableMime(mimeType);
+            const encodedName = encodeURIComponent(attachment.originalName ?? "");
+            const previewButton = previewable
+              ? `<button type="button"
+                  class="attachment-preview"
+                  data-download-url="${previewUrl}"
+                  data-mime-type="${mimeType}"
+                  data-original-name="${encodedName}">
+                  沃섎챶?곮퉪?용┛
+                </button>`
+              : "";
+            const disabledAttr = disableDownloads ? "disabled" : "";
+            return `
+              <li>
+                <div class="attachment-meta">
+                  <span class="attachment-name">${escapeHtml(attachment.originalName)}</span>
+                  <span class="attachment-size">${sizeLabel}</span>
+                </div>
+                <div class="attachment-actions">
+                  ${previewButton}
+                  <button type="button" class="attachment-download" data-download-url="${downloadUrl}" ${disabledAttr}>
+                    ??쇱뒲嚥≪뮆諭?
+                  </button>
+                </div>
+              </li>
+            `;
+          })
+          .join("");
+      }
+    }
+
+    if (els.bidHistory) {
+      const bids = auction.recentBids || [];
+      els.bidHistory.innerHTML = bids.length
+        ? bids
+            .map(
+              (bid) =>
+                `<li>${formatDateTime(bid.createdAt)} 夷?${bid.bidderNickname} (??뀀솇 ${formatReputation(
+                  bid.bidderReputation
+                )}) 夷?${formatCurrency(bid.amount)}</li>`
+            )
+            .join("")
+        : "<li>筌ㅼ뮄????녾컳 ??곸벉</li>";
+    }
+
+    if (els.bidForm) {
+      els.bidForm.dataset.auctionId = auction.id;
+      els.bidForm.querySelector('input[name="amount"]').value = "";
+      const notice = els.bidForm.querySelector(".bid-status-message");
+      const ownerNotice = els.bidForm.querySelector(".bid-owner-message");
+      const duplicateNotice = els.bidForm.querySelector(".bid-duplicate-message");
+      const amountInput = els.bidForm.querySelector('input[name="amount"]');
+      const submitBtn = els.bidForm.querySelector('button[type="submit"]');
+      const alreadyBid = Boolean(auction.userHasBid) && !isOwner; // ????㎕???됱뒠 (??뺤쒔揶쎛 疫뀀뜆釉?野꺜筌?
+      if (notice) {
+        if (isEnded) {
+          notice.textContent =  "筌띾뜃而???볦퍢??筌왖????녾컳???븍뜃??館鍮??덈뼄.";
+          notice.hidden = false;
+        } else {
+          notice.hidden = true;
+        }
+      }
+      if (submitBtn) {
+        submitBtn.textContent = t("auction.detail.submit","??녾컳??띾┛");
+        submitBtn.disabled = isEnded || isOwner; // ????㎕?揶쎛??      }
+      if (amountInput) {
+        amountInput.disabled = isEnded || isOwner; // ????㎕?揶쎛??      }
+      if (ownerNotice) {
+        if (isOwner) {
+          ownerNotice.textContent = t(
+            "auction.detail.ownerCannotBid",
+            "?癒?뻿???源낆쨯??野껋럥??癒?뮉 ??녾컳??????곷뮸??덈뼄."
+          );
+          ownerNotice.hidden = false;
+        } else {
+          ownerNotice.hidden = true;
+        }
+      }
+      if (duplicateNotice) {
+        duplicateNotice.hidden = true; // ????㎕???덇땀 ??쑵紐??(??뺤쒔揶쎛 ???誘? 疫뀀뜆釉몌쭕???됱뒠)
+      }
+    }
+    if (els.toggleWatchBtn) {
+      els.toggleWatchBtn.dataset.auctionId = auction.id;
+      const isWatching = Boolean(auction.watching);
+      els.toggleWatchBtn.textContent = isWatching
+       ? t("auction.detail.unwatch", "?온????곸젫")
+        : t("auction.detail.watch", "?온??踰묉에?);
+      els.toggleWatchBtn.disabled = isOwner || isEnded;
+      if (isOwner) {
+        els.toggleWatchBtn.textContent = t(
+          "auction.detail.watchDisabled",
+          "?온??踰묉에??븍뜃?"
+        );
+      }
+    }
+    if (els.reportCurrentAuctionBtn) {
+      els.reportCurrentAuctionBtn.disabled = !!isOwner;
+      els.reportCurrentAuctionBtn.textContent = t(
+        "auction.detail.report",
+        "?醫됲??띾┛"
+      );
+    }
+  };
+
+  const prefillReportFromSelectedAuction = ({ includeBidAmount = false } = {}) => {
+    try {
+      ensureAuth();
+    } catch (error) {
+      return;
+    }
+    if (!state.selectedAuction) {
+      notify(t("auction.detail.selectFirst", "野껋럥???怨멸쉭???믪눘? ?醫뤾문??뤾쉭??"), "error");
+      return;
+    }
+    if (!els.reportForm) {
+      return;
+    }
+
+    if (
+      state.user &&
+      Number(state.selectedAuction.sellerUserId) === Number(state.user.id)
+    ) {
+      notify(
+        t("auction.detail.ownerCannotReport", "?癒?뻿??野껋럥????醫됲??????곷뮸??덈뼄."),
+        "error"
+      );
+      return;
+    }
+
+    const auctionIdInput = els.reportForm.querySelector('input[name="auctionId"]');
+    const nicknameInput = els.reportForm.querySelector('input[name="targetNickname"]');
+    const categorySelect = els.reportForm.querySelector('select[name="category"]');
+
+    if (auctionIdInput && state.selectedAuction.id) {
+      auctionIdInput.value = state.selectedAuction.id;
+    }
+    if (nicknameInput && state.selectedAuction.sellerNickname) {
+      nicknameInput.value = state.selectedAuction.sellerNickname;
+    }
+    if (categorySelect && (!categorySelect.value || categorySelect.value === "USER_CONDUCT")) {
+      categorySelect.value = "CONTENT";
+    }
+
+    if (includeBidAmount && els.bidForm) {
+      const amountInput = els.bidForm.querySelector('input[name="amount"]');
+      if (amountInput) {
+        const defaultAmount =
+          state.selectedAuction.currentPrice ??
+          state.selectedAuction.latestBid ??
+          state.selectedAuction.startingPrice ??
+          "";
+        amountInput.value = defaultAmount !== "" ? Number(defaultAmount) : "";
+        amountInput.focus();
+      }
+    }
+
+    notify("?醫됲??臾믩뻼???袁⑹삺 野껋럥???類ｋ궖揶쎛 筌?쑴?숃???뮸??덈뼄.");
+    document.getElementById("report-panel")?.scrollIntoView({ behavior: "smooth" });
+  };
+
+  const handleReportCurrentAuctionClick = (event) => {
+    event?.preventDefault?.();
+    prefillReportFromSelectedAuction();
+  };
+
+  const handlePrefillReportClick = (event) => {
+    event?.preventDefault?.();
+    prefillReportFromSelectedAuction({ includeBidAmount: true });
+  };
+
+  const handleAttachmentPreviewClick = async (event) => {
+    const button = event.target.closest(".attachment-preview");
+    if (!button || button.disabled) {
+      return;
+    }
+    event.preventDefault();
+    const downloadUrl = button.dataset.downloadUrl;
+    const mimeType = button.dataset.mimeType;
+    let originalName = button.dataset.originalName || "";
+    try {
+      originalName = originalName ? decodeURIComponent(originalName) : "筌ｂ뫀? 沃섎챶?곮퉪?용┛";
+    } catch (error) {
+      originalName = "筌ｂ뫀? 沃섎챶?곮퉪?용┛";
+    }
+
+    if (!els.previewModal || !els.previewBody) {
+      notify("沃섎챶?곮퉪?용┛???????????곷뮸??덈뼄.", "error");
+      return;
+    }
+    if (!downloadUrl || !mimeType) {
+      notify("沃섎챶?곮퉪?용┛????????용뮉 ???뵬??낅빍??", "error");
+      return;
+    }
+    if (!isPreviewableMime(mimeType)) {
+      notify("沃섎챶?곮퉪?용┛??筌왖?癒곕릭筌왖 ??낅뮉 ???뵬 ?類ㅻ뻼??낅빍??", "error");
+      return;
+    }
+    // Attempt preview regardless; server will enforce access if needed
+
+    openPreviewModal(originalName);
+    setPreviewContent(
+      `<p class="preview-status">${t("preview.loading", "沃섎챶?곮퉪?용┛???븍뜄???삳뮉 餓λ쵐???덈뼄...")}</p>`
+    );
+
+    try {
+      const response = await fetch(downloadUrl, { credentials: "include" });
+      if (!response.ok) {
+        let message;
+        try {
+          const payload = await response.json();
+          message = payload?.message;
+        } catch (error) {
+          message = null;
+        }
+        throw new Error(message || `沃섎챶?곮퉪?용┛????????곷뮸??덈뼄. (HTTP ${response.status})`);
+      }
+      const blob = await response.blob();
+      openAttachmentPreviewFromBlob(blob, { mimeType, originalName });
+    } catch (error) {
+      closeAttachmentPreview();
+      notify(error.message || "沃섎챶?곮퉪?용┛????????곷뮸??덈뼄.", "error");
+    }
+  };
+
+  const handleAttachmentDownloadClick = (event) => {
+    const button = event.target.closest(".attachment-download");
+    if (!button || button.disabled) {
+      return;
+    }
+    event.preventDefault();
+    const url = button.dataset.downloadUrl;
+    if (!url) {
+      return;
+    }
+    window.open(url, "_blank", "noopener");
+  };
+
+const loadAuctionDetails = async (auctionId) => {
+  try {
+    const details = await jsonRequest(`/auction/${auctionId}`);
+    const watching = state.watchlist.some((item) => item.id === details.id);
+    state.selectedAuction = { ...details, watching };
+    // Record recent viewed for authenticated users
+    try {
+      ensureAuth();
+      await jsonRequest('/user/recent-viewed', { method: 'POST', body: { auctionId: details.id } });
+      loadRecentViewed().catch(() => {});
+    } catch (_) {}
+    renderAuctionDetail();
+    // ?怨멸쉭 ????癒?춳????녾컳 ??깆몵嚥??봔??뺤쓦野???쎄쾿嚥?    if (els.bidForm) {
+      setTimeout(() => {
+        try {
+          els.bidForm.scrollIntoView({ behavior: "smooth", block: "start" });
+        } catch {}
+      }, 50);
+    }
+  } catch (error) {
+    notify(error.message, "error");
+  }
+};
+
+  const handleRealtimeBid = ({ auctionId, bid, auction }) => {
+    const id = normaliseAuctionId(auctionId);
+    if (!id) return;
+
+    const patch = {};
+    if (auction && typeof auction === "object") {
+      if (auction.currentPrice !== undefined) patch.currentPrice = auction.currentPrice;
+      if (auction.bidCount !== undefined) patch.bidCount = auction.bidCount;
+      if (auction.endAt) patch.endAt = auction.endAt;
+      if (auction.extendedUntil) patch.extendedUntil = auction.extendedUntil;
+      if (auction.winnerNickname !== undefined)
+        patch.winnerNickname = auction.winnerNickname;
+      if (auction.winnerReputation !== undefined)
+        patch.winnerReputation = auction.winnerReputation;
+      if (auction.sellerReputation !== undefined)
+        patch.sellerReputation = auction.sellerReputation;
+      if (auction.watchersCount !== undefined)
+        patch.watchersCount = auction.watchersCount;
+    }
+
+    const updates = patchAuctionCollections(id, patch);
+    if (updates.auctions) {
+      renderAuctions();
+    }
+    if (updates.watchlist) {
+      renderWatchlist();
+    }
+    // Patch my bids items
+    if (state.myBids && Array.isArray(state.myBids.items)) {
+      let touched = false;
+      state.myBids.items = state.myBids.items.map((item) => {
+        const itemId = normaliseAuctionId(item.auctionId);
+        if (itemId !== id) return item;
+        touched = true;
+        return {
+          ...item,
+          currentPrice: patch.currentPrice ?? item.currentPrice,
+          bidCount: patch.bidCount ?? item.bidCount,
+          endAt: patch.endAt ?? item.endAt,
+          winnerNickname: patch.winnerNickname ?? item.winnerNickname,
+        };
+      });
+      if (touched) renderMyBids();
+    }
+     if (!updates.auctions) {
+      loadAuctions().catch((error) =>
+        console.error("野껋럥??筌뤴뫖以????덉쨮?⑥쥙臾??? 筌륁궢六??щ빍??", error)
+      );
+    }
+    if (!updates.auctions) {
+      loadAuctions().catch((error) =>
+        console.error("野껋럥??筌뤴뫖以????덉쨮?⑥쥙臾??? 筌륁궢六??щ빍??", error)
+      );
+    }
+
+    if (state.selectedAuction && normaliseAuctionId(state.selectedAuction.id) === id) {
+      state.selectedAuction = {
+        ...state.selectedAuction,
+        ...patch,
+        bidCount: patch.bidCount ?? state.selectedAuction.bidCount,
+        currentPrice: patch.currentPrice ?? state.selectedAuction.currentPrice,
+        endAt: patch.endAt ?? state.selectedAuction.endAt,
+        extendedUntil: patch.extendedUntil ?? state.selectedAuction.extendedUntil,
+        watchersCount: patch.watchersCount ?? state.selectedAuction.watchersCount,
+      };
+      if (bid && typeof bid === "object") {
+        state.selectedAuction.recentBids = prependBid(
+          state.selectedAuction.recentBids,
+          bid
+        );
+      }
+      renderAuctionDetail();
+      if (bid && bid.amount !== undefined) {
+        notify(
+          `??녾컳 揶쏄퉮?? ${formatCurrency(bid.amount)} (${bid.bidderNickname || "??ъ구"})`
+        );
+      }
+    }
+  };
+
+  const handleRealtimeAuctionExtended = ({ auctionId, endAt, extendedUntil }) => {
+    const id = normaliseAuctionId(auctionId);
+    if (!id) return;
+
+    const patch = {
+      endAt: endAt || extendedUntil,
+      extendedUntil: extendedUntil || endAt,
+    };
+
+    const updates = patchAuctionCollections(id, patch);
+    if (updates.auctions) {
+      renderAuctions();
+    }
+    if (updates.watchlist) {
+      renderWatchlist();
+    }
+    if (!updates.auctions) {
+      loadAuctions().catch((error) =>
+        console.error("野껋럥??筌뤴뫖以????덉쨮?⑥쥙臾??? 筌륁궢六??щ빍??", error)
+      );
+    }
+
+    if (state.selectedAuction && normaliseAuctionId(state.selectedAuction.id) === id) {
+      state.selectedAuction.endAt = patch.endAt ?? state.selectedAuction.endAt;
+      state.selectedAuction.extendedUntil =
+        patch.extendedUntil ?? state.selectedAuction.extendedUntil;
+      renderAuctionDetail();
+      notify("野껋럥??筌띾뜃而???볦퍢???怨쀬삢??뤿???щ빍??");
+    }
+  };
+
+  const handleRealtimeAuctionEnded = ({
+    auctionId,
+    endAt,
+    winnerNickname,
+    amount,
+    winnerReputation,
+    sellerReputation,
+  }) => {
+    const id = normaliseAuctionId(auctionId);
+    if (!id) return;
+
+    const patch = {
+      status: "ended",
+    };
+    if (endAt) {
+      patch.endAt = endAt;
+    }
+    if (amount !== undefined) {
+      patch.currentPrice = amount;
+    }
+    if (winnerNickname) {
+      patch.winnerNickname = winnerNickname;
+    }
+    if (winnerReputation !== undefined) {
+      patch.winnerReputation = winnerReputation;
+    }
+    if (sellerReputation !== undefined) {
+      patch.sellerReputation = sellerReputation;
+    }
+
+    const updates = patchAuctionCollections(id, patch);
+    if (updates.auctions) {
+      renderAuctions();
+    }
+    if (updates.watchlist) {
+      renderWatchlist();
+    }
+    if (!updates.auctions) {
+      loadAuctions().catch((error) =>
+        console.error("野껋럥??筌뤴뫖以????덉쨮?⑥쥙臾??? 筌륁궢六??щ빍??", error)
+      );
+    }
+
+    if (state.selectedAuction && normaliseAuctionId(state.selectedAuction.id) === id) {
+      state.selectedAuction = {
+        ...state.selectedAuction,
+        ...patch,
+      };
+      renderAuctionDetail();
+      notify(
+        winnerNickname
+          ? `野껋럥???ル굝利? ${winnerNickname}??륁뵠 ??덇컳??뤿???щ빍??`
+          : "野껋럥?볟첎? ?ル굝利??뤿???щ빍??"
+      );
+    }
+    if (state.myBids && Array.isArray(state.myBids.items)) {
+      let touched = false;
+      state.myBids.items = state.myBids.items.map((item) => {
+        const itemId = normaliseAuctionId(item.auctionId);
+        if (itemId !== id) return item;
+        touched = true;
+        return { ...item, ...patch };
+      });
+      if (touched) renderMyBids();
+    }
+  };
+
+  const handleRealtimeWatchlist = ({ auctionId, watchersCount, userId, watched }) => {
+    const id = normaliseAuctionId(auctionId);
+    if (!id) return;
+
+    const patch =
+      watchersCount !== undefined
+        ? {
+            watchersCount,
+          }
+        : {};
+
+    const updates = patchAuctionCollections(id, patch);
+    if (updates.auctions) {
+      renderAuctions();
+    }
+    if (updates.watchlist) {
+      renderWatchlist();
+    }
+
+    const numericUserId = Number(userId);
+    if (state.selectedAuction && normaliseAuctionId(state.selectedAuction.id) === id) {
+      if (patch.watchersCount !== undefined) {
+        state.selectedAuction.watchersCount = patch.watchersCount;
+      }
+      if (
+        state.user &&
+        Number.isFinite(numericUserId) &&
+        Number(state.user.id) === numericUserId
+      ) {
+        state.selectedAuction.watching = !!watched;
+      }
+      renderAuctionDetail();
+    }
+
+    if (
+      state.user &&
+      Number.isFinite(numericUserId) &&
+      Number(state.user.id) === numericUserId
+    ) {
+      loadWatchlist();
+    }
+  };
+
+  const renderWatchlist = () => {
+    if (!els.watchlistContainer) return;
+    const items = state.watchlist || [];
+    if (items.length === 0) {
+      els.watchlistContainer.classList.add("empty");
+      els.watchlistContainer.innerHTML = `<p>${t("watchlist.empty", "?온??筌뤴뫖以????쑴堉??됰뮸??덈뼄.")}</p>`;
+      return;
+    }
+  els.watchlistContainer.classList.remove("empty");
+  els.watchlistContainer.innerHTML = items
+    .map(
+      (auction) => `
+        <article class="card" data-auction-id="${auction.id}">
+          <h3>${auction.title}</h3>
+          <p>${auction.description}</p>
+          <div class="auction-meta">
+            <span>?癒?꼻?? ${auction.sellerNickname} (??뀀솇 ${formatReputation(
+              auction.sellerReputation
+            )})</span>
+            <span>?袁⑹삺揶쎛: ${formatCurrency(auction.currentPrice)}</span>
+            <span>筌띾뜃而? ${formatDateTime(auction.endAt)}</span>
+          </div>
+          <div class="auction-action-buttons">
+            <button type="button" class="details-btn" data-auction-id="${auction.id}">?怨멸쉭癰귣떯由?/button>
+            <button type="button" class="watch-btn" data-auction-id="${auction.id}">?온????곸젫</button>
+          </div>
+        </article>
+      `
+    )
+    .join("");
+};
+
+  const loadWatchlist = async () => {
+    if (!els.watchlistContainer && !els.toggleWatchBtn) {
+      return;
+    }
+    if (!state.user) {
+      state.watchlist = [];
+      renderWatchlist();
+      return;
+    }
+    try {
+      const data = await jsonRequest("/auction/watchlist");
+      state.watchlist = data.items || [];
+      renderWatchlist();
+      scheduleWatchlistAlerts();
+      if (state.selectedAuction) {
+        const watching = state.watchlist.some((item) => item.id === state.selectedAuction.id);
+        state.selectedAuction.watching = watching;
+        renderAuctionDetail();
+      }
+    } catch (error) {
+      notify(error.message, "error");
+    }
+  };
+
+  // Alert 5 minutes before watched auction ends
+  const scheduleWatchlistAlerts = () => {
+    const items = state.watchlist || [];
+    const now = Date.now();
+    items.forEach((item) => {
+      const id = (item && (item.id || item._id)) || null;
+      const endAt = item && item.endAt ? new Date(item.endAt).getTime() : null;
+      if (!id || !endAt) return;
+      const remaining = endAt - now;
+      if (remaining > 0 && remaining <= 5 * 60 * 1000 && !watchAlerted.has(id)) {
+        notify(`?온??野껋럥??筌띾뜃而??袁⑥뺏: ${item.title} (5????`, "info");
+        watchAlerted.add(id);
+      }
+    });
+  };
+  // poll for watchlist alerts every 30s
+  setInterval(() => {
+    try {
+      scheduleWatchlistAlerts();
+    } catch {}
+  }, 30000);
+
+  const renderMyBids = () => {
+    if (!els.myBidsContainer) return;
+    const data = state.myBids || {};
+    const items = Array.isArray(data.items) ? data.items : [];
+    if (items.length === 0) {
+      els.myBidsContainer.classList.add("empty");
+      els.myBidsContainer.innerHTML = "<p>??녾컳??野껋럥?볟첎? ??곷뮸??덈뼄.</p>";
+      return;
+    }
+    els.myBidsContainer.classList.remove("empty");
+    els.myBidsContainer.innerHTML = items
+      .map((item) => {
+        const attachments = Array.isArray(item.attachments) ? item.attachments : [];
+        const statusKey = String(item.status || "").toLowerCase();
+        const isOngoing = statusKey === "active" || statusKey === "scheduled"; // 筌욊쑵六얌빳??癒?뼊
+        const attachmentsMarkup = attachments.length
+          ? `<ul class="attachment-list">
+              ${attachments
+                .map((attachment) => {
+                  const downloadUrl = `/auction/${item.auctionId}/attachments/${attachment.id}`;
+                  const previewUrl = `/auction/${item.auctionId}/attachments/${attachment.id}/preview`;
+                  const sizeLabel = formatFileSize(attachment.size);
+                  const mimeType = attachment.mimeType || "";
+                  const encodedName = encodeURIComponent(attachment.originalName ?? "");
+                  const previewBtn = isPreviewableMime(mimeType)
+                    ? `<button type="button" class="attachment-preview" data-download-url="${previewUrl}" data-mime-type="${mimeType}" data-original-name="${encodedName}">沃섎챶?곮퉪?용┛</button>`
+                    : "";
+                  const downloadDisabled = isOngoing ? "disabled" : "";
+                  return `
+                    <li>
+                      <div class="attachment-meta">
+                        <span class="attachment-name">${escapeHtml(attachment.originalName)}</span>
+                        <span class="attachment-size">${sizeLabel}</span>
+                      </div>
+                      <div class="attachment-actions">
+                        ${previewBtn}
+                        <button type="button" class="attachment-download" data-download-url="${downloadUrl}" ${downloadDisabled}>??쇱뒲嚥≪뮆諭?/button>
+                      </div>
+                    </li>
+                  `;
+                })
+                .join("")}
+            </ul>`
+          : '<p class="attachment-empty">筌ｂ뫀? ?癒?┷ ??곸벉</p>';
+
+        const reportDisabled = isOngoing ? "disabled" : "";
+        const recommendDisabled = isOngoing ? "disabled" : "";
+        const recommendBtn = state.user
+          ? `<button type="button" class="recommend-btn" data-auction-id="${item.auctionId}" ${recommendDisabled}>?곕뗄荑??띾┛</button>`
+          : "";
+        const reportBtn = `<button type="button" class="report-bid-btn" data-auction-id="${item.auctionId}" data-target-nickname="${encodeURIComponent(
+          item.sellerNickname || ""
+        )}" ${reportDisabled}>?醫됲??띾┛</button>`;
+
+        return `
+          <article class="card bid-card" data-auction-id="${item.auctionId}">
+            <h3>${escapeHtml(item.title || "??뺛걠 ??곸벉")}</h3>
+            <div class="bid-card-meta">
+              <span>????녾컳 疫뀀뜆釉? ${formatCurrency(item.latestBidAmount)}</span>
+                <span>?袁⑹삺揶쎛: ${formatCurrency(Number(item.currentPrice ?? item.latestBidAmount ?? 0))}</span>
+                ${item.bidCount !== undefined ? `<span>??녾컳 ?? ${item.bidCount}</span>` : ""}
+                <span>${formatDateTime(item.latestBidAt)}</span>
+            </div>
+            ${item.description ? `<div class="bid-description"><p>${escapeHtml(item.description)}</p></div>` : ""}
+            ${attachmentsMarkup}
+            <div class="bid-card-actions">
+              ${reportBtn}
+              <button type="button" class="delete-bid-btn" data-auction-id="${item.auctionId}">?????띾┛</button>
+              ${recommendBtn}
+            </div>
+          </article>
+        `;
+      })
+      .join("");
+    // Normalize recommend buttons to toggles for My Bids
+    try {
+      const btns = els.myBidsContainer.querySelectorAll('.recommend-btn');
+      btns.forEach((b) => {
+        b.classList.remove('recommend-btn');
+        b.classList.add('recommend-toggle');
+        if (!b.dataset.state) b.dataset.state = 'off';
+        if (!b.textContent || /?곕뗄荑?.test(b.textContent) === false) b.textContent = '?곕뗄荑??띾┛';
+      });
+    } catch {}
+  };
+
+  const loadMyBids = async (status) => {
+    if (!els.myBidsContainer) {
+      return;
+    }
+    if (!state.user) {
+      state.myBids = {
+        items: [],
+        total: 0,
+        page: 1,
+        pageSize: state.myBids?.pageSize ?? 20,
+      };
+      renderMyBids();
+      return;
+    }
+    try {
+      const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+      const data = await jsonRequest(`/auction/my/bids${qs}`);
+      state.myBids = {
+        items: data.items || [],
+        total: data.total ?? 0,
+        page: data.page ?? 1,
+        pageSize: data.pageSize ?? 10,
+      };
+      renderMyBids();
+    } catch (error) {
+      notify(error.message, "error");
+    }
+  };
+
+  const deleteMyBid = async (auctionId) => {
+    try {
+      ensureAuth();
+    } catch (error) {
+      return;
+    }
+    if (!auctionId) return;
+    if (!window.confirm("????녾컳 ??곷열???????뤿뻻野껋쥙???뉙돱?")) {
+      return;
+    }
+    try {
+      await jsonRequest(`/auction/${auctionId}/bids/my`, { method: "DELETE" });
+      notify("??녾컳 ??곷열???????뤿???щ빍??");
+      const refreshTasks = [loadMyBids(), loadAuctions()];
+      if (state.selectedAuction?.id === auctionId) {
+        refreshTasks.push(loadAuctionDetails(auctionId));
+      }
+      await Promise.all(refreshTasks);
+    } catch (error) {
+      notify(error.message, "error");
+    }
+  };
+
+  const deleteOwnAuction = async (auctionId) => {
+    try {
+      ensureAuth();
+    } catch (error) {
+      return;
+    }
+    if (!auctionId) {
+      return;
+    }
+    // Load latest details to check if there are any bids
+    let details = null;
+    try {
+      details = await jsonRequest(`/auction/${auctionId}`);
+    } catch (_) {
+      details = null;
+    }
+    const hasBids = Number(details?.bidCount || 0) > 0;
+    if (hasBids) {
+      const card = document.querySelector(`.my-auction-card[data-auction-id="${auctionId}"]`);
+      const statusEl = card?.querySelector('[data-role="cancel-status"]');
+      if (statusEl) {
+        statusEl.textContent = "??녾컳?癒? ??됰선 野껋럥???띯뫁?쇔첎? ?븍뜃??館鍮??덈뼄.";
+        statusEl.dataset.type = "error";
+        statusEl.hidden = false;
+      } else {
+        notify("??녾컳?癒? ??됰선 野껋럥???띯뫁?쇔첎? ?븍뜃??館鍮??덈뼄.", "error");
+      }
+      return;
+    }
+    const confirmMessage = "?????뤿뻻野껋쥙???뉙돱?";
+    if (!window.confirm(confirmMessage)) return;
+    try {
+      // Soft delete endpoint
+      await jsonRequest(`/auction/${auctionId}/hard`, { method: "DELETE" });
+      notify("野껋럥?볟첎? ?띯뫁???뤿???щ빍??");
+      const refreshTasks = [loadSellerDashboard()];
+      if (els.watchlistContainer || els.toggleWatchBtn) {
+        refreshTasks.push(loadWatchlist());
+      }
+      refreshTasks.push(loadAuctions());
+      if (state.selectedAuction?.id === auctionId) {
+        state.selectedAuction = null;
+        renderAuctionDetail();
+      }
+      await Promise.all(refreshTasks);
+    } catch (error) {
+      notify(error.message, "error");
+    }
+  };
+
+  const renderReputation = () => {
+    if (!els.reputationLog) return;
+    if (!state.reputation.length) {
+      els.reputationLog.classList.add("empty");
+      els.reputationLog.innerHTML = "<p>?怨쀬뵠?怨? ??곷뮸??덈뼄.</p>";;
+      return;
+    }
+    els.reputationLog.classList.remove("empty");
+    els.reputationLog.innerHTML = `
+      <ul class="simple-list">
+        ${state.reputation
+          .map(
+            (event) =>
+              `<li>${formatDateTime(event.created_at)} 夷?${event.reason} (${event.delta > 0 ? "+" : ""}${event.delta}) ??${event.resulting_score}</li>`
+          )
+          .join("")}
+      </ul>
+    `;
+  };
+
+  const loadReputation = async () => {
+    if (!els.reputationLog) {
+      return;
+    }
+    if (!state.user) {
+      state.reputation = [];
+      renderReputation();
+      return;
+    }
+    try {
+      const data = await jsonRequest("/user/reputation/history");
+      state.reputation = data.items || [];
+      renderReputation();
+    } catch (error) {
+      notify(error.message, "error");
+    }
+  };
+
+  const renderMyAuctions = () => {
+    if (!els.myAuctionsContainer) {
+      return;
+    }
+    const items = state.seller?.items || [];
+    if (!items.length) {
+      els.myAuctionsContainer.classList.add("empty");
+      els.myAuctionsContainer.innerHTML = `<p>${t(
+        "myAuctions.empty",
+        "?源낆쨯??野껋럥?볟첎? ??곷뮸??덈뼄."
+      )}</p>`;
+      return;
+    }
+    els.myAuctionsContainer.classList.remove("empty");
+    els.myAuctionsContainer.innerHTML = items
+      .map((auction) => {
+        const auctionId = auction.id;
+        const status = auction.status;
+        const statusLabel = t(`auction.status.${status}`, status);
+         const detailLabel = t("myAuctions.view", "?怨멸쉭癰귣떯由?);
+        const deleteLabel = t("myAuctions.delete", "野껋럥???띯뫁??);
+        const editLabel = "??륁젟";
+        const cancelButton = `<button type="button" class="delete-auction-btn" data-auction-id="${auctionId}">${deleteLabel}</button>`;
+        const detailButton = `<button type="button" class="details-btn" data-auction-id="${auctionId}">${detailLabel}</button>`;
+        const editButton = `<button type="button" class="edit-auction-btn" data-auction-id="${auctionId}">${editLabel}</button>`;
+        return `
+          <article class="card my-auction-card" data-auction-id="${auctionId}">
+            <div class="card-header">
+              <h3>${escapeHtml(auction.title)}</h3>
+              <span class="status-pill status-${status}">${statusLabel}</span>
+            </div>
+            <div class="auction-meta">
+              <span>??뽰삂: ${formatDateTime(auction.startAt)}</span>
+              <span>筌띾뜃而? ${formatDateTime(auction.endAt)}</span>
+              <span>?袁⑹삺揶쎛: ${formatCurrency(auction.currentPrice)}</span>
+              <span>??녾컳 ${auction.bidCount || 0}??夷??온??${auction.watchersCount || 0}筌?/span>
+            </div>
+            <div class="card-actions">
+              ${detailButton}
+              ${editButton}
+              ${cancelButton}
+            </div>
+            <p class="form-status" data-role="cancel-status" hidden></p>
+          </article>
+        `;
+      })
+      .join("");
+  };
+
+  const renderSeller = () => {
+    if (!els.sellerSummary && !els.myAuctionsContainer) {
+      return;
+    }
+    if (!state.seller) {
+      if (els.sellerSummary) {
+        els.sellerSummary.classList.add("empty");
+        els.sellerSummary.innerHTML = `<p>${t("seller.empty", "?癒?꼻???類ｋ궖揶쎛 ??곷뮸??덈뼄.")}</p>`;
+      }
+      renderMyAuctions();
+      return;
+    }
+    if (els.sellerSummary) {
+      els.sellerSummary.classList.remove("empty");
+      const { summary = {}, items = [], purchases = [] } = state.seller;
+      const totals = summary.totals || {};
+       const totalLabel = t("seller.summary.total", "?袁⑷퍥 野껋럥??);
+      const revenueLabel = t("seller.summary.revenue", "??筌띲끉??(?ル굝利?野껋럥??");
+      const recentLabel = t("seller.recent", "筌ㅼ뮄??野껋럥??);
+      const purchasesLabel = t("seller.purchases", "筌ㅼ뮄????덇컳??野껋럥??);
+      els.sellerSummary.innerHTML = `
+        <div class="info-list">
+          <strong>${totalLabel}: ${summary.total || 0}</strong>
+          <span>${t("auction.status.active", "筌욊쑵六?餓?)}: ${totals.active || 0} / ${t(
+        "auction.status.scheduled",
+        "??뽰삂 ??됱젟"
+      )}: ${totals.scheduled || 0} / ${t("auction.status.ended", "?ル굝利?)}: ${
+        totals.ended || 0
+      }</span>
+          <span>${revenueLabel}: ${formatCurrency(summary.totalRevenue || 0)}</span>
+        </div>
+        ${
+          items.length
+            ? `<div class="card-subsection">
+                <h4>${recentLabel}</h4>
+                <ul class="simple-list">
+                  ${items
+                    .slice(0, 5)
+                  .map((auction) => {
+                    const statusLabel = t(`auction.status.${auction.status}`, auction.status);
+                    return `<li>${formatDateTime(auction.startAt)} 夷?${escapeHtml(
+                      auction.title
+                    )} (${statusLabel})</li>`;
+                  })
+                    .join("")}
+                </ul>
+              </div>`
+            : ""
+        }
+        ${
+          purchases.length
+            ? `<div class="card-subsection">
+                <h4>${purchasesLabel}</h4>
+                <ul class="simple-list">
+                  ${purchases
+                    .slice(0, 5)
+                  .map((auction) => {
+                    const statusLabel = t(`auction.status.${auction.status}`, auction.status);
+                    return `<li>${formatDateTime(auction.endAt)} 夷?${escapeHtml(
+                      auction.title
+                    )} (${formatCurrency(auction.currentPrice)}) 夷?${statusLabel}</li>`;
+                  })
+                    .join("")}
+                </ul>
+              </div>`
+            : `<p>${t("seller.purchases.empty", "??덇컳??野껋럥?볟첎? ??곷뮸??덈뼄.")}</p>`
+        }
+      `;
+    }
+    renderMyAuctions();
+  };
+
+  const renderDashboardChart = () => {
+    const stats = state.dashboard;
+    const canvas = els.dashboardChartCanvas;
+    if (!canvas || !stats) {
+      if (els.dashboardChart) {
+        els.dashboardChart.hidden = false;
+        els.dashboardChart.classList.add("empty");
+        els.dashboardChart.innerHTML = `<p>${t(
+          "dashboard.activity.empty",
+          "?怨쀬뵠?怨? ?븍뜄???삳뮉 餓λ쵐???덈뼄."
+        )}</p>`;
+      }
+      return;
+    }
+
+    // Hide fallback
+    if (els.dashboardChart) {
+      els.dashboardChart.hidden = true;
+    }
+
+    const labels = [
+      t("dashboard.metric.bids", "??녾컳 ??쏅땾"),
+      t("dashboard.metric.listings", "?源낆쨯??野껋럥??),
+      t("dashboard.metric.watch", "?온??筌띲끇窺"),
+    ];
+    const dataValues = [
+      Number(stats.bidCount || 0),
+      Number(stats.listingCount || 0),
+      Number(stats.watchCount || 0),
+    ];
+
+    if (state.dashboardChartInstance) {
+      try {
+        state.dashboardChartInstance.destroy();
+      } catch {}
+      state.dashboardChartInstance = null;
+    }
+
+    const ctx = canvas.getContext("2d");
+    const chartData = {
+      labels,
+      datasets: [
+        {
+          label: t("dashboard.activity", "??뺣짗 ?遺용튋"),
+          data: dataValues,
+          backgroundColor: [
+            getComputedStyle(document.documentElement).getPropertyValue("--color-primary").trim() || "#2563eb",
+            "rgba(37, 99, 235, 0.75)",
+            "rgba(37, 99, 235, 0.5)",
+          ],
+          borderRadius: 8,
+          borderSkipped: false,
+        },
+      ],
+    };
+
+    const axisColorVar = getComputedStyle(document.body).getPropertyValue("--color-muted").trim() || "#64748b";
+    const textColorVar = getComputedStyle(document.body).getPropertyValue("--color-text").trim() || "#1f2933";
+    const isDark = document.body.classList.contains("theme-dark");
+    const axisColor = isDark ? "#555" : axisColorVar;
+    const textColor = isDark ? "#e0e0e0" : textColorVar;
+
+    state.dashboardChartInstance = new (window.Chart || Chart)(ctx, {
+      type: "bar",
+      data: chartData,
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        datasets: {
+          bar: {
+            barThickness: 40,
+          },
+        },
+        scales: {
+          x: {
+            ticks: { color: textColor },
+            grid: { color: axisColor },
+            title: { display: true, text: t("dashboard.axis.x", "Metric"), color: textColor, font: { weight: "bold" } },
+          },
+          y: {
+            beginAtZero: true,
+            ticks: { color: textColor, precision: 0 },
+            grid: { color: axisColor, drawBorder: false },
+            title: { display: true, text: t("dashboard.axis.y", "Count"), color: textColor, font: { weight: "bold" } },
+          },
+        },
+        plugins: {
+          legend: { display: false },
+          tooltip: { enabled: true },
+        },
+      },
+    });
+  };
+
+  const loadDashboardStats = async (showToast = false) => {
+    if (!els.dashboardChart) {
+      return;
+    }
+    if (!state.user) {
+      state.dashboard = null;
+      renderDashboardChart();
+      return;
+    }
+    try {
+      const stats = await jsonRequest("/user/dashboard/stats");
+      state.dashboard = stats;
+      renderDashboardChart();
+      if (showToast) {
+        notify(t("dashboard.activity.updated", "??뺣짗 ?遺용튋??揶쏄퉮???됰뮸??덈뼄."));
+      }
+    } catch (error) {
+      state.dashboard = null;
+      renderDashboardChart();
+      notify(error.message, "error");
+    }
+  };
+
+  // Wallet charge helpers
+  const showWalletStatus = (message, type = "info") => {
+    if (!els.walletStatus) return;
+    if (!message) {
+      els.walletStatus.textContent = "";
+      els.walletStatus.hidden = true;
+      return;
+    }
+    els.walletStatus.textContent = message;
+    els.walletStatus.dataset.type = type;
+    els.walletStatus.hidden = false;
+  };
+
+  const renderWalletHistory = () => {
+    const container = els.walletHistoryContainer;
+    if (!container) return;
+    const data = state.walletHistory || { items: [] };
+    const items = Array.isArray(data.items) ? data.items : [];
+    if (!items.length) {
+      container.classList.add("empty");
+      container.innerHTML = "<p>筌왖揶???곷열????곷뮸??덈뼄.</p>";
+      return;
+    }
+    container.classList.remove("empty");
+    const rows = items
+      .map((tx) => {
+        const when = formatDateTime(tx.created_at || tx.createdAt);
+        const type = String(tx.type || "");
+        const amount = formatCurrency(tx.amount || 0);
+        const desc = tx.description ? ` - ${escapeHtml(tx.description)}` : "";
+        return `<li>${when} 夷?${type} 夷?${amount}${desc}</li>`;
+      })
+      .join("");
+    container.innerHTML = `<ul class="simple-list">${rows}</ul>`;
+  };
+
+  const loadWalletHistory = async () => {
+    if (!els.walletHistoryContainer) return;
+    if (!state.user) {
+      state.walletHistory = { items: [] };
+      renderWalletHistory();
+      return;
+    }
+    try {
+      const data = await jsonRequest("/user/wallet/history");
+      state.walletHistory = data || { items: [] };
+      renderWalletHistory();
+    } catch (error) {
+      state.walletHistory = { items: [] };
+      renderWalletHistory();
+      notify(error.message, "error");
+    }
+  };
+
+  // Edit auction helpers
+  const showEditStatus = (message = "", type = "info") => {
+    const el = els.editStatus;
+    if (!el) return;
+    if (!message) {
+      el.textContent = "";
+      el.hidden = true;
+      return;
+    }
+    el.textContent = message;
+    el.dataset.type = type;
+    el.hidden = false;
+  };
+
+  const openEditModal = async (auctionId) => {
+    if (!els.editModal || !els.editForm) return;
+    showEditStatus("");
+    els.editForm.reset();
+    els.editForm.elements.auctionId.value = auctionId;
+    try {
+      const data = await jsonRequest(`/auction/${auctionId}`);
+      els.editForm.elements.title.value = data.title || "";
+      els.editForm.elements.description.value = data.description || "";
+      const tagsInput = els.editForm.elements.tags;
+      const tagString = Array.isArray(data.tags) ? data.tags.join(", ") : (data.tags || "");
+      if (tagsInput) tagsInput.value = tagString;
+      // endAt shown empty by default; user fills only for extension
+    } catch (error) {
+      notify(error.message || "??륁젟 ?類ｋ궖???븍뜄???? 筌륁궢六??щ빍??", "error");
+      return;
+    }
+    els.editModal.hidden = false;
+    document.body.classList.add("modal-open");
+  };
+
+  const closeEditModal = () => {
+    if (!els.editModal) return;
+    els.editModal.hidden = true;
+    document.body.classList.remove("modal-open");
+    showEditStatus("");
+  };
+
+  const submitEditAuction = async (event) => {
+    event.preventDefault();
+    if (!els.editForm) return;
+    try { ensureAuth(); } catch { return; }
+    const form = els.editForm;
+    const auctionId = form.elements.auctionId.value;
+    const title = form.elements.title.value.trim();
+    const description = form.elements.description.value.trim();
+    const tagsRaw = form.elements.tags.value.trim();
+    const endAtRaw = form.elements.endAt.value;
+    showEditStatus("", "info");
+    // Fetch current to compare
+    let current;
+    try { current = await jsonRequest(`/auction/${auctionId}`); } catch { current = null; }
+    const tasks = [];
+    if (current) {
+      if (title && title !== current.title) {
+        tasks.push(jsonRequest(`/auction/${auctionId}/title`, { method: "PUT", body: { title } }));
+      }
+      if (description && description !== current.description) {
+        tasks.push(jsonRequest(`/auction/${auctionId}/description`, { method: "PUT", body: { description } }));
+      }
+      if (tagsRaw) {
+        const currTags = Array.isArray(current.tags) ? current.tags.join(", ") : (current.tags || "");
+        if (tagsRaw !== currTags) {
+          tasks.push(jsonRequest(`/auction/${auctionId}/tags`, { method: "PUT", body: { tags: tagsRaw } }));
+        }
+      }
+      if (endAtRaw) {
+        // Convert datetime-local (local) to ISO
+        const local = new Date(endAtRaw);
+        if (!Number.isNaN(local.getTime())) {
+          const iso = new Date(local.getTime() - local.getTimezoneOffset() * 60000).toISOString();
+          tasks.push(jsonRequest(`/auction/${auctionId}/deadline`, { method: "PUT", body: { endAt: iso } }));
+        }
+      }
+    }
+    if (!tasks.length) {
+      showEditStatus("癰궰野껋럥留???곸뒠????곷뮸??덈뼄.", "info");
+      return;
+    }
+    try {
+      await Promise.all(tasks);
+      showEditStatus("??륁젟??뤿???щ빍??", "success");
+      notify("??륁젟??뤿???щ빍??");
+      await Promise.all([loadSellerDashboard(), loadAuctions()]);
+      closeEditModal();
+    } catch (error) {
+      showEditStatus(error.message || "??륁젟 ??쎈솭", "error");
+    }
+  };
+
+  const handleWalletChargeClick = async (event) => {
+    const btn = event.target.closest(".wallet-charge-btn");
+    if (!btn) return;
+    event.preventDefault();
+    try {
+      ensureAuth();
+    } catch {
+      return;
+    }
+    const method = btn.dataset.method || "";
+    const amountInput = els.walletChargeForm?.elements?.amount;
+    const amount = Number(amountInput?.value || 0);
+    if (!Number.isFinite(amount) || amount <= 0) {
+       showWalletStatus("?겸뫗??疫뀀뜆釉????낆젾??雅뚯눘苑??", "error");
+      return;
+    }
+    try {
+      await jsonRequest("/user/wallet/charge", { method: "POST", body: { amount, method } });
+      showWalletStatus("?겸뫗???뤿???щ빍??", "success");
+      notify("?겸뫗???뤿???щ빍??");
+      if (amountInput) amountInput.value = "";
+      await loadProfile(false);
+      await loadWalletHistory();
+    } catch (error) {
+      showWalletStatus(error.message || "?겸뫗????쎈솭", "error");
+    }
+  };
+
+  const loadSellerDashboard = async () => {
+    if (!els.sellerSummary && !els.myAuctionsContainer) {
+      return;
+    }
+    if (!state.user) {
+      state.seller = null;
+      renderSeller();
+      return;
+    }
+    try {
+      const data = await jsonRequest("/auction/seller/dashboard");
+      state.seller = data;
+      renderSeller();
+    } catch (error) {
+      if (error.status === 401) {
+        state.seller = null;
+        renderSeller();
+        return;
+      }
+      notify(error.message, "error");
+    }
+  };
+
+  const submitSignup = async (event) => {
+    event.preventDefault();
+    const formData = new FormData(event.target);
+    const payload = Object.fromEntries(formData.entries());
+    try {
+      await jsonRequest("/user/signup", { method: "POST", body: payload });
+      notify("???뜚揶쎛??놁뵠 ?袁⑥┷??뤿???щ빍??");
+      event.target.reset();
+      await loadProfile(true);
+    } catch (error) {
+      notify(error.message, "error");
+    }
+  };
+
+  const submitLogin = async (event) => {
+    event.preventDefault();
+    const formData = new FormData(event.target);
+    const payload = Object.fromEntries(formData.entries());
+    try {
+      await jsonRequest("/user/login", { method: "POST", body: payload });
+      notify("嚥≪뮄?????뤿???щ빍??");
+      event.target.reset();
+      await loadProfile(true);
+    } catch (error) {
+      notify(error.message, "error");
+    }
+  };
+
+  const submitLogout = async () => {
+    try {
+      await jsonRequest("/user/logout", { method: "POST" });
+      state.user = null;
+      state.watchlist = [];
+      state.reputation = [];
+      state.seller = null;
+      state.selectedAuction = null;
+      state.settings = null;
+      state.dashboard = null;
+      closeAttachmentPreview();
+      renderProfile();
+      renderWatchlist();
+      renderReputation();
+      renderSeller();
+      renderAuctionDetail();
+      renderSettings();
+      renderDashboardChart();
+      applyTheme(SETTINGS_DEFAULTS.theme, SETTINGS_DEFAULTS.accentColor);
+      applyLanguage(SETTINGS_DEFAULTS.language);
+      notify("嚥≪뮄??袁⑹뜍 ??뤿???щ빍??");
+    } catch (error) {
+      notify(error.message, "error");
+    }
+  };
+
+  const submitPasswordChange = async (event) => {
+    event.preventDefault();
+    try { ensureAuth(); } catch { return; }
+    if (!els.passwordForm) return;
+    const form = els.passwordForm;
+    const currentPassword = form.elements.currentPassword?.value || "";
+    const newPassword = form.elements.newPassword?.value || "";
+    if (!currentPassword || !newPassword) {
+      showPasswordStatus("?袁⑹삺/????쑬?甕곕뜇?뉒몴???낆젾??雅뚯눘苑??", "error");
+      return;
+    }
+    try {
+      await jsonRequest("/user/password", { method: "PUT", body: { currentPassword, newPassword } });
+      form.reset();
+      showPasswordStatus("??쑬?甕곕뜇?뉐첎? 癰궰野껋럥由??됰뮸??덈뼄.", "success");
+      notify("??쑬?甕곕뜇?뉐첎? 癰궰野껋럥由??됰뮸??덈뼄.");
+    } catch (error) {
+      showPasswordStatus(error.message || "癰궰野???쎈솭", "error");
+    }
+  };
+
+  const submitNicknameUpdate = async (event) => {
+    event.preventDefault();
+    ensureAuth();
+    const formData = new FormData(event.target);
+    const nickname = formData.get("nickname");
+    try {
+      const result = await jsonRequest("/user/nickname", {
+        method: "PATCH",
+        body: { nickname },
+      });
+      if (result?.nickname) {
+        notify("??곌퐬?袁⑹뵠 癰궰野껋럥由??됰뮸??덈뼄.");
+        await loadProfile();
+      }
+    } catch (error) {
+      notify(error.message, "error");
+    }
+  };
+
+  const requestNicknameSuggestion = async () => {
+    try {
+      const suggestion = await jsonRequest("/user/nickname/suggestion");
+      if (suggestion?.nickname && els.nicknameInput) {
+        els.nicknameInput.value = suggestion.nickname;
+      }
+    } catch (error) {
+      notify(error.message, "error");
+    }
+  };
+
+  const submitCreateAuction = async (event) => {
+    event.preventDefault();
+    ensureAuth();
+    const formData = new FormData(event.target);
+    ["startAt", "endAt"].forEach((field) => {
+      const value = formData.get(field);
+      if (value) {
+        const iso = new Date(value).toISOString();
+        formData.set(field, iso);
+      }
+    });
+    const tags = formData.get("tags");
+    if (tags) {
+      formData.set("tags", tags);
+    }
+    try {
+      await multipartRequest("/auction", formData);
+      notify("野껋럥?볟첎? ??밴쉐??뤿???щ빍??");
+      event.target.reset();
+      await Promise.all([loadAuctions(), loadSellerDashboard()]);
+    } catch (error) {
+      notify(error.message, "error");
+    }
+  };
+
+  const submitBid = async (event) => {
+    event.preventDefault();
+    ensureAuth();
+    if (!els.bidForm) return;
+    const auctionId = els.bidForm.dataset.auctionId;
+    if (!auctionId) {
+       notify("野껋럥???怨멸쉭???믪눘? ?醫뤾문??뤾쉭??", "error");
+      return;
+    }
+    const formData = new FormData(els.bidForm);
+    const amount = Number(formData.get("amount"));
+    if (!Number.isFinite(amount) || amount <= 0) {
+      notify("??而?몴?疫뀀뜆釉????낆젾??뤾쉭??", "error");
+      return;
+    }
+    try {
+      await jsonRequest(`/auction/${auctionId}/bids`, {
+        method: "POST",
+        body: { amount },
+      });
+     notify("??녾컳???袁⑥┷??뤿???щ빍??");
+      els.bidForm.reset();
+      await Promise.all([
+        loadAuctionDetails(auctionId),
+        loadAuctions(),
+        loadWatchlist(),
+        loadMyBids(),
+      ]);
+    } catch (error) {
+      notify(error.message, "error");
+       if (error.status === 409 && /??? ?닌됤꼻??鈺곌퉭??.test(error.message || "")) {
+        if (state.selectedAuction && state.selectedAuction.id === auctionId) {
+          state.selectedAuction.userHasBid = true;
+          renderAuctionDetail();
+        } else {
+          await loadAuctionDetails(auctionId);
+        }
+      }
+    }
+  };
+
+  const toggleWatch = async (auctionId) => {
+    ensureAuth();
+    try {
+      const result = await jsonRequest(`/auction/${auctionId}/watch`, { method: "POST" });
+      if (result?.watched) {
+        notify("?온??筌뤴뫖以???곕떽???뤿???щ빍??");
+      } else {
+        notify("?온??筌뤴뫖以?癒?퐣 ??볤탢??뤿???щ빍??");
+      }
+      await loadWatchlist();
+      if (state.selectedAuction?.id === auctionId) {
+        state.selectedAuction.watching = result?.watched;
+        state.selectedAuction.watchersCount = result?.watchersCount ?? 0;
+        renderAuctionDetail();
+      }
+      await loadAuctions();
+    } catch (error) {
+      if (error.status === 400 && /Sellers cannot watch/.test(error.message || "")) {
+        notify("??? ?源낆쨯??野껋럥????온??筌뤴뫖以???곕떽???????곷뮸??덈뼄.", "error");
+        return;
+      }
+      notify(error.message, "error");
+    }
+  };
+
+  const submitReport = async (event) => {
+    event.preventDefault();
+    setReportStatusMessage();
+    ensureAuth();
+    const formData = new FormData(event.target);
+    const payload = Object.fromEntries(formData.entries());
+    const targetNickname = (payload.targetNickname || "").trim();
+    const auctionId = (payload.auctionId || "").trim();
+    const description = (payload.description || "").trim();
+    if (!targetNickname && !auctionId) {
+      const message = "??곌퐬???癒?뮉 野껋럥??ID????낆젾??雅뚯눘苑??";
+      notify(message, "error");
+      setReportStatusMessage(message, "error");
+      return;
+    }
+    if (!description) {
+      const message = "?醫됲???곸뒠????낆젾??雅뚯눘苑??";
+      notify(message, "error");
+      setReportStatusMessage(message, "error");
+      return;
+    }
+
+    const requestBody = {
+      category: (payload.category || "OTHER").toUpperCase(),
+      description,
+    };
+    if (targetNickname) {
+      requestBody.targetNickname = targetNickname;
+    }
+    if (auctionId) {
+      requestBody.auctionId = auctionId;
+    }
+
+    try {
+      await jsonRequest("/admin/reports", { method: "POST", body: requestBody });
+       notify("?醫됲у첎? ?臾믩땾??뤿???щ빍??");
+      setReportStatusMessage("?醫됲у첎? ?臾믩땾??뤿???щ빍??", "success");
+      event.target.reset();
+    } catch (error) {
+      notify(error.message, "error");
+      setReportStatusMessage(error.message || "?醫됲х몴???뽱뀱??? 筌륁궢六??щ빍??", "error");
+    }
+  };
+
+  const loadAdminReports = async (event) => {
+    event.preventDefault();
+    ensureAuth();
+    const page = Number(new FormData(event.target).get("page")) || 1;
+    try {
+      const data = await jsonRequest(`/admin/reports?page=${page}`);
+      state.admin.reports = data.items || [];
+      els.adminResults.classList.remove("empty");
+      const listMarkup = state.admin.reports.length
+        ? state.admin.reports
+            .map((report) => {
+              const reporterLabel = report.reporter?.nickname
+                ? `${report.reporter.nickname} (#${report.reporter.userId})`
+                : report.reporter?.userId
+                ? `#${report.reporter.userId}`
+                : "-";
+              const reportedLabel = report.reportedUser
+                ? report.reportedUser.userId
+                  ? `${report.reportedUser.nickname || "??ъ구"} (#${report.reportedUser.userId})`
+                  : report.reportedUser.nickname || "-"
+                : "-";
+              const auctionLabel = report.auction
+                ? `${report.auction.title || "野껋럥??} (${report.auction.id})`
+                : "筌왖?類ｋ┷筌왖 ??놁벉";
+      // Determine processed label by status first; fall back to resolver info
+      const statusKey = String(report.status || "PENDING").toUpperCase();
+      const isProcessed = statusKey !== "PENDING"; // RESOLVED or DISMISSED
+      const resolvedWhen = (report && report.resolvedBy && report.resolvedBy.at) || report.updatedAt || report.createdAt;
+      const resolvedByWho = report && report.resolvedBy
+        ? (report.resolvedBy.nickname
+            ? `?온?귐딆쁽 ${report.resolvedBy.nickname}`
+            : report.resolvedBy.userId
+            ? `?온?귐딆쁽 #${report.resolvedBy.userId}`
+            : null)
+        : null;
+      const resolvedLabel = isProcessed
+        ? `${resolvedByWho || "筌ｌ꼶???} 夷?${formatDateTime(resolvedWhen)}${
+            report.resolution ? ` (${report.resolution})` : ""
+          }`
+        : report.resolution
+        ? report.resolution
+        : "沃섎챷荑귞뵳?;
+
+              const categoryLabel = escapeHtml(formatReportCategory(report.category));
+              const statusLabel = escapeHtml(formatReportStatus(report.status));
+              const safeReporter = escapeHtml(reporterLabel);
+              const safeReported = escapeHtml(reportedLabel);
+              const safeAuction = escapeHtml(auctionLabel);
+              const safeDescription = escapeHtml(report.description);
+              const safeResolved = escapeHtml(resolvedLabel);
+
+              return `
+                <li>
+                   <strong>#${report.id}</strong> 夷?${categoryLabel} 夷?${statusLabel}<br />
+                  ???? ${safeReported}<br />
+                  ?온??野껋럥?? ${safeAuction}<br />
+                  ?醫됲?? ${safeReporter}<br />
+                  ??곸뒠: ${safeDescription}
+                  <br />筌ｌ꼶?? ${safeResolved}
+                </li>
+              `;
+            })
+            .join("")
+        :"<li>?醫됲у첎? ??곷뮸??덈뼄.</li>";
+      els.adminResults.innerHTML = `
+        <h3>?醫됲?筌뤴뫖以?/h3>
+        <ul class="simple-list">
+          ${listMarkup}
+        </ul>
+      `;
+    } catch (error) {
+      notify(error.message, "error");
+    }
+  };
+
+  const submitResolveReport = async (event) => {
+    event.preventDefault();
+    ensureAuth();
+    const formData = new FormData(event.target);
+    const reportId = formData.get("reportId");
+    const payload = {
+      status: formData.get("status"),
+      resolution: formData.get("resolution"),
+    };
+    const auctionIdRaw = formData.get("auctionId");
+    const auctionId = auctionIdRaw && String(auctionIdRaw).trim();
+    if (auctionId) {
+      payload.auctionId = auctionId;
+    }
+    const reportedUserIdRaw = formData.get("reportedUserId");
+    const reportedUserId = reportedUserIdRaw !== null && reportedUserIdRaw !== ""
+      ? Number(reportedUserIdRaw)
+      : null;
+    if (Number.isFinite(reportedUserId)) {
+      payload.reportedUserId = reportedUserId;
+    }
+    try {
+      await jsonRequest(`/admin/reports/${reportId}/resolve`, {
+        method: "POST",
+        body: payload,
+      });
+      notify("?醫됲??怨밴묶揶쎛 揶쏄퉮???뤿???щ빍??");
+      event.target.reset();
+      if (els.adminReportForm) {
+        els.adminReportForm.dispatchEvent(new Event("submit"));
+      }
+    } catch (error) {
+      notify(error.message, "error");
+    }
+  };
+
+  const submitReveal = async (event) => {
+    event.preventDefault();
+    ensureAuth();
+    const formData = new FormData(event.target);
+    const payload = Object.fromEntries(formData.entries());
+    try {
+      const info = await jsonRequest("/admin/reveal-identity", {
+        method: "POST",
+        body: payload,
+      });
+      state.admin.reveal = info;
+      els.adminResults.classList.remove("empty");
+      els.adminResults.innerHTML = `
+         <h3>?醫롮뜚 ?類ㅼ뵥 野껉퀗??/h3>
+        <ul class="info-list">
+          <dt>??뉗쓰</dt><dd>${info.studentId}</dd>
+          <dt>??已?/dt><dd>${info.realName}</dd>
+          <dt>??李??/dt><dd>${info.email}</dd>
+          <dt>??뀀솇</dt><dd>${info.reputation}</dd>
+        </ul>
+      `;
+    } catch (error) {
+      notify(error.message, "error");
+    }
+  };
+
+  const loadAuditLogs = async (event) => {
+    event.preventDefault();
+    ensureAuth();
+    const formData = new FormData(event.target);
+    const type = formData.get("type") || "bids";
+    const page = Number(formData.get("page")) || 1;
+    try {
+      const data = await jsonRequest(`/admin/audits?type=${type}&page=${page}`);
+      state.admin.audit = data.items || [];
+      els.adminResults.classList.remove("empty");
+      els.adminResults.innerHTML = `
+        <h3>揶쏅Ŋ沅?嚥≪뮄??(${type})</h3>
+        <ul class="simple-list">
+          ${
+            state.admin.audit.length
+              ? state.admin.audit
+                  .map((row) => `<li>${formatDateTime(row.created_at)} 鸚?${JSON.stringify(row)}</li>`)
+                  .join("")
+              : "<li>嚥≪뮄?뉐첎? ??곷뮸??덈뼄.</li>"
+          }
+        </ul>
+      `;
+    } catch (error) {
+      notify(error.message, "error");
+    }
+  };
+
+  socket.on("auction:bid", handleRealtimeBid);
+  socket.on("auction:extended", handleRealtimeAuctionExtended);
+  socket.on("auction:ended", handleRealtimeAuctionEnded);
+  socket.on("watchlist:updated", handleRealtimeWatchlist);
+
+  if (els.signupForm) els.signupForm.addEventListener("submit", submitSignup);
+  if (els.loginForm) els.loginForm.addEventListener("submit", submitLogin);
+  if (els.logoutBtn) els.logoutBtn.addEventListener("click", submitLogout);
+  if (els.passwordForm) els.passwordForm.addEventListener("submit", submitPasswordChange);
+  if (els.refreshProfileBtn) {
+    els.refreshProfileBtn.addEventListener("click", () => loadProfile(true));
+  }
+  if (els.nicknameForm) els.nicknameForm.addEventListener("submit", submitNicknameUpdate);
+  if (els.suggestNicknameBtn)
+    els.suggestNicknameBtn.addEventListener("click", requestNicknameSuggestion);
+  if (els.settingsForm) els.settingsForm.addEventListener("submit", submitSettings);
+  if (els.reloadSettingsBtn) els.reloadSettingsBtn.addEventListener("click", reloadSettings);
+  if (els.resetSettingsBtn) els.resetSettingsBtn.addEventListener("click", resetSettings);
+  if (els.createAuctionForm) els.createAuctionForm.addEventListener("submit", submitCreateAuction);
+  if (els.auctionFilterForm) {
+    els.auctionFilterForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const formData = new FormData(event.target);
+      const filters = Object.fromEntries(formData.entries());
+      filters.page = Number(filters.page) || 1;
+      loadAuctions(filters);
+    });
+  }
+  if (els.refreshAuctionsBtn) {
+    els.refreshAuctionsBtn.addEventListener("click", () => loadAuctions());
+  }
+  if (els.auctionsList) {
+    els.auctionsList.addEventListener("click", (event) => {
+      const detailsBtn = event.target.closest(".details-btn");
+      if (detailsBtn) {
+        loadAuctionDetails(detailsBtn.dataset.auctionId);
+        return;
+      }
+      const watchBtn = event.target.closest(".watch-btn");
+      if (watchBtn) {
+        if (watchBtn.disabled) {
+          return;
+        }
+        toggleWatch(watchBtn.dataset.auctionId);
+      }
+    });
+  }
+  if (els.watchlistContainer) {
+    els.watchlistContainer.addEventListener("click", (event) => {
+      const previewBtn = event.target.closest(".attachment-preview");
+      const downloadBtn = event.target.closest(".attachment-download");
+      if (previewBtn || downloadBtn) {
+        return;
+      }
+      const detailsBtn = event.target.closest(".details-btn");
+      const watchBtn = event.target.closest(".watch-btn");
+      if (detailsBtn) {
+        const auctionId = detailsBtn.dataset.auctionId;
+        if (!auctionId) {
+          return;
+        }
+        if (els.auctionDetail) {
+          loadAuctionDetails(auctionId);
+        } else {
+          window.location.href = `/auctions?auctionId=${auctionId}`;
+        }
+      } else if (watchBtn) {
+        if (watchBtn.disabled) {
+          return;
+        }
+        toggleWatch(watchBtn.dataset.auctionId);
+      }
+    });
+  }
+  if (els.recentViewedContainer) {
+    els.recentViewedContainer.addEventListener("click", (event) => {
+      const detailsBtn = event.target.closest('.details-btn');
+      if (detailsBtn) {
+        const auctionId = detailsBtn.dataset.auctionId;
+        if (els.auctionDetail) {
+          loadAuctionDetails(auctionId);
+        } else {
+          window.location.href = `/auctions?auctionId=${auctionId}`;
+        }
+      }
+    });
+  }
+  if (els.myBidsContainer) {
+    els.myBidsContainer.addEventListener("click", (event) => {
+      const previewBtn = event.target.closest(".attachment-preview");
+      const downloadBtn = event.target.closest(".attachment-download");
+      if (previewBtn || downloadBtn) {
+        if (previewBtn) {
+          handleAttachmentPreviewClick(event);
+        } else {
+          handleAttachmentDownloadClick(event);
+        }
+        return;
+      }
+      const deleteBtn = event.target.closest(".delete-bid-btn");
+      if (deleteBtn) {
+        deleteMyBid(deleteBtn.dataset.auctionId);
+        return;
+      }
+      const reportBtn = event.target.closest(".report-bid-btn");
+      if (reportBtn) {
+        try {
+          ensureAuth();
+        } catch (error) {
+          return;
+        }
+        const auctionId = reportBtn.dataset.auctionId;
+        let targetNickname = reportBtn.dataset.targetNickname || "";
+        try { targetNickname = decodeURIComponent(targetNickname); } catch {}
+        const form = els.reportForm;
+        if (!form) {
+           notify("?醫됲???깆뱽 筌≪뼚??????곷뮸??덈뼄.", "error");
+          return;
+        }
+        // Open the report form (toggle on)
+        if (form.hasAttribute("hidden")) {
+          form.removeAttribute("hidden");
+        }
+        // Prefill fields
+        const categorySelect = form.querySelector('select[name="category"]');
+        const auctionInput = form.querySelector('input[name="auctionId"]');
+        const nicknameInput = form.querySelector('input[name="targetNickname"]');
+        if (categorySelect) categorySelect.value = "CONTENT";
+        if (auctionInput) auctionInput.value = auctionId || "";
+        if (nicknameInput) nicknameInput.value = targetNickname || "";
+        // Clear status message
+        setReportStatusMessage();
+        // Scroll into view for user to complete
+        document.getElementById("report-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        return;
+      }
+      const recoBtn = event.target.closest('.recommend-btn');
+      if (recoBtn) {
+        try { ensureAuth(); } catch { return; }
+        const auctionId = recoBtn.dataset.auctionId;
+        jsonRequest(`/auction/${auctionId}/like`, { method: 'POST' })
+          .then((res) => {
+            notify('?곕뗄荑??됰뮸??덈뼄.');
+            // Refresh auctions and my bids to reflect counts
+            Promise.all([loadAuctions(), loadMyBids()]).catch(() => {});
+          })
+           .catch((err) => notify(err.message || '?곕뗄荑??????곷뮸??덈뼄.', 'error'));
+        return;
+      }
+      //燁삳?諭?????????륁뵠筌왖 ??猷???곸뵠 燁삳?諭????類ｋ궖筌???뽯뻻
+    });
+  }
+  // My bids tab handlers
+  let myBidsCurrentTab = "ONGOING";
+  const setMyBidsActiveTab = (tab) => {
+    myBidsCurrentTab = tab;
+    if (els.myBidsTabOngoing) {
+      els.myBidsTabOngoing.classList.toggle("active", tab === "ONGOING");
+    }
+    if (els.myBidsTabEnded) {
+      els.myBidsTabEnded.classList.toggle("active", tab === "ENDED");
+    }
+  };
+  if (els.myBidsTabOngoing) {
+    els.myBidsTabOngoing.addEventListener("click", () => {
+      setMyBidsActiveTab("ONGOING");
+      loadMyBids("ONGOING");
+    });
+  }
+  if (els.myBidsTabEnded) {
+    els.myBidsTabEnded.addEventListener("click", () => {
+      setMyBidsActiveTab("ENDED");
+      loadMyBids("ENDED");
+    });
+  }
+
+  // Global delegate: toggle recommend in My Bids and elsewhere
+  document.addEventListener('click', (event) => {
+    const btn = event.target.closest('.recommend-toggle');
+    if (!btn) return;
+    try { ensureAuth(); } catch { return; }
+    const auctionId = btn.dataset.auctionId;
+    const currentlyOn = String(btn.dataset.state) === 'on';
+    const next = !currentlyOn;
+    jsonRequest(`/auction/${auctionId}/recommend`, { method: 'PUT', body: { recommended: next } })
+      .then(() => {
+        btn.dataset.state = next ? 'on' : 'off';
+        btn.textContent = next ? '?곕뗄荑??띯뫁?? : '?곕뗄荑??띾┛';
+        notify(next ? '?곕뗄荑??뤿???щ빍??' : '?곕뗄荑???띯뫁???뤿???щ빍??');
+        try { Promise.all([loadAuctions(), loadMyBids?.(myBidsCurrentTab)]).catch(() => {}); } catch {}
+      })
+      .catch((err) => notify(err.message || '?곕뗄荑?筌ｌ꼶?????쎈솭??됰뮸??덈뼄.', 'error'));
+  });
+  if (els.refreshMyBidsBtn) {
+    els.refreshMyBidsBtn.addEventListener("click", () => loadMyBids(myBidsCurrentTab));
+  }
+  if (els.myAuctionsContainer) {
+    els.myAuctionsContainer.addEventListener("click", (event) => {
+      const previewBtn = event.target.closest(".attachment-preview");
+      const downloadBtn = event.target.closest(".attachment-download");
+      if (previewBtn || downloadBtn) {
+        if (previewBtn) {
+          handleAttachmentPreviewClick(event);
+        } else {
+          handleAttachmentDownloadClick(event);
+        }
+        return;
+      }
+      const deleteBtn = event.target.closest(".delete-auction-btn");
+      if (deleteBtn) {
+        deleteOwnAuction(deleteBtn.dataset.auctionId);
+        return;
+      }
+      const editBtn = event.target.closest(".edit-auction-btn");
+      if (editBtn) {
+        const id = editBtn.dataset.auctionId;
+        openEditModal(id);
+        return;
+      }
+      const detailsBtn = event.target.closest(".details-btn");
+      if (detailsBtn) {
+        const auctionId = detailsBtn.dataset.auctionId;
+        if (els.auctionDetail) {
+          loadAuctionDetails(auctionId);
+        } else {
+          window.location.href = `/auctions?auctionId=${auctionId}`;
+        }
+      }
+    });
+  }
+
+  // Capture-phase override to ensure recommend toggle updates label immediately
+  // and avoids reloading My Bids which would reset the button text.
+  document.addEventListener('click', (event) => {
+    const btn = event.target.closest('.recommend-toggle');
+    if (!btn) return;
+    try { ensureAuth(); } catch { return; }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const auctionId = btn.dataset.auctionId;
+    const currentlyOn = String(btn.dataset.state) === 'on';
+    const next = !currentlyOn;
+    jsonRequest(`/auction/${auctionId}/recommend`, { method: 'PUT', body: { recommended: next } })
+      .then((res) => {
+        const recommendedByMe = (res && typeof res.recommendedByMe !== 'undefined') ? !!res.recommendedByMe : next;
+        const count = (res && typeof res.recommendCount === 'number') ? res.recommendCount : null;
+        btn.dataset.state = recommendedByMe ? 'on' : 'off';
+        btn.textContent = recommendedByMe ? '추천 취소' : '추천하기';
+        try {
+          const key = state.user ? `reco:${state.user.id}:${auctionId}` : null;
+          if (key) localStorage.setItem(key, recommendedByMe ? '1' : '0');
+        } catch {}
+        try {
+          const statusEl = btn.parentElement?.querySelector('.recommend-status') || btn.nextElementSibling;
+          if (statusEl && statusEl.classList && statusEl.classList.contains('recommend-status')) {
+            statusEl.textContent = recommendedByMe ? '추천했습니다.' : '추천을 취소했습니다.';
+            statusEl.style.color = '#16a34a';
+            statusEl.hidden = false;
+            setTimeout(() => { try { statusEl.hidden = true; statusEl.textContent = ''; } catch {} }, 2000);
+          }
+        } catch {}
+        try { loadAuctions(); } catch {}
+      })
+      .catch((err) => {
+        notify(err.message || '異붿쿇 泥섎━???ㅽ뙣?덉뒿?덈떎.', 'error');
+      });
+  }, true);
+  if (els.toggleWatchBtn) {
+    els.toggleWatchBtn.addEventListener("click", () => {
+      const auctionId = els.toggleWatchBtn.dataset.auctionId;
+      if (auctionId) toggleWatch(auctionId);
+    });
+  }
+  if (els.bidForm) {
+    els.bidForm.addEventListener("submit", submitBid);
+  }
+  if (els.detailAttachments) {
+    els.detailAttachments.addEventListener("click", handleAttachmentPreviewClick);
+    els.detailAttachments.addEventListener("click", handleAttachmentDownloadClick);
+  }
+  if (els.editForm) els.editForm.addEventListener("submit", submitEditAuction);
+  if (els.closeEditBtn) els.closeEditBtn.addEventListener("click", () => closeEditModal());
+  if (els.editBackdrop) els.editBackdrop.addEventListener("click", () => closeEditModal());
+  if (els.refreshWatchlistBtn) {
+    els.refreshWatchlistBtn.addEventListener("click", loadWatchlist);
+  }
+  if (els.refreshWalletHistoryBtn) {
+    els.refreshWalletHistoryBtn.addEventListener("click", loadWalletHistory);
+  }
+  if (els.refreshMyBidsBtn) {
+    els.refreshMyBidsBtn.addEventListener("click", () => loadMyBids(myBidsCurrentTab));
+  }
+  if (els.refreshReputationBtn) {
+    els.refreshReputationBtn.addEventListener("click", loadReputation);
+  }
+  if (els.refreshSellerBtn) {
+    els.refreshSellerBtn.addEventListener("click", loadSellerDashboard);
+  }
+  if (els.refreshDashboardBtn) {
+    els.refreshDashboardBtn.addEventListener("click", () => loadDashboardStats(true));
+  }
+  if (els.walletChargeForm) {
+    els.walletChargeForm.addEventListener("click", handleWalletChargeClick);
+  }
+  if (els.popularTags) {
+    els.popularTags.addEventListener("click", (e) => {
+      const tagBtn = e.target.closest(".tag-suggest");
+      if (!tagBtn) return;
+      const tag = tagBtn.dataset.tag || "";
+      const form = els.auctionFilterForm;
+      if (!form) return;
+      const input = form.querySelector('input[name="tag"]');
+      if (input) input.value = tag;
+      loadAuctions({ tag });
+    });
+  }
+  if (els.reportForm) els.reportForm.addEventListener("submit", submitReport);
+  if (els.toggleReportFormBtn) {
+    els.toggleReportFormBtn.addEventListener("click", () => {
+      const form = els.reportForm;
+      if (!form) return;
+      const isHidden = form.hasAttribute("hidden");
+      if (isHidden) {
+        form.removeAttribute("hidden");
+        form.scrollIntoView({ behavior: "smooth", block: "start" });
+      } else {
+        form.setAttribute("hidden", "");
+      }
+    });
+  }
+  if (els.reportCurrentAuctionBtn)
+    els.reportCurrentAuctionBtn.addEventListener("click", handleReportCurrentAuctionClick);
+  if (els.prefillReportBtn)
+    els.prefillReportBtn.addEventListener("click", handlePrefillReportClick);
+  if (els.adminReportForm) els.adminReportForm.addEventListener("submit", loadAdminReports);
+  if (els.resolveReportForm) els.resolveReportForm.addEventListener("submit", submitResolveReport);
+  if (els.revealForm) els.revealForm.addEventListener("submit", submitReveal);
+  if (els.auditForm) els.auditForm.addEventListener("submit", loadAuditLogs);
+  if (els.closePreviewBtn) {
+    els.closePreviewBtn.addEventListener("click", () => closeAttachmentPreview());
+  }
+  if (els.previewBackdrop) {
+    els.previewBackdrop.addEventListener("click", () => closeAttachmentPreview());
+  }
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && els.previewModal && !els.previewModal.hidden) {
+      closeAttachmentPreview();
+    }
+  });
+
+  const currentPage = document.body.dataset.page || "home";
+
+  renderProfile();
+  renderWatchlist();
+  renderMyBids();
+  renderReputation();
+  renderSeller();
+  renderDashboardChart();
+  renderSettings();
+  renderAuctionDetail();
+  renderWalletHistory();
+
+  if (currentPage === "auctions") {
+    loadAuctions();
+  }
+  if (currentPage === "account") {
+    loadWalletHistory();
+  }
+
+  const urlParams = new URLSearchParams(window.location.search);
+  const initialAuctionId = urlParams.get("auctionId");
+
+  if (currentPage === "auctions" && initialAuctionId) {
+    loadAuctionDetails(initialAuctionId);
+    urlParams.delete("auctionId");
+    const newQuery = urlParams.toString();
+    const newUrl = `${window.location.pathname}${newQuery ? `?${newQuery}` : ""}${
+      window.location.hash
+    }`;
+    window.history.replaceState({}, document.title, newUrl);
+  } else if (initialAuctionId) {
+    urlParams.delete("auctionId");
+    const newQuery = urlParams.toString();
+    const newUrl = `${window.location.pathname}${newQuery ? `?${newQuery}` : ""}${
+      window.location.hash
+    }`;
+    window.history.replaceState({}, document.title, newUrl);
+  }
+
+  loadProfile(false);
+
+  applyTheme(
+    state.settings?.theme || SETTINGS_DEFAULTS.theme,
+    state.settings?.accentColor || SETTINGS_DEFAULTS.accentColor
+  );
+  applyLanguage(state.settings?.language || SETTINGS_DEFAULTS.language);
+})();
+
+// Render recent viewed list on account page
+function renderRecentViewed() {
+  const container = document.querySelector("#recent-viewed");
+  if (!container) return;
+  let list = [];
+  try {
+    list = JSON.parse(localStorage.getItem("recent_viewed_auctions") || "[]");
+  } catch {}
+  if (!Array.isArray(list) || list.length === 0) {
+    container.classList.add("empty");
+    container.innerHTML = `<p>筌ㅼ뮄??癰????????곷뮸??덈뼄.</p>`;
+    return;
+  }
+  container.classList.remove("empty");
+  container.innerHTML = list
+    .slice(0, 8)
+    .map(
+      (item) => `
+        <article class="card" data-auction-id="${item.id}">
+        <h3>${(item.title || "??뺛걠 ??곸벉").replace(/</g, "&lt;")}</h3>
+          <div class="auction-meta">
+             <span>?袁⑹삺揶쎛: ${new Intl.NumberFormat("ko-KR", { style: "currency", currency: "KRW", maximumFractionDigits: 0 }).format(Number(item.currentPrice || 0))}</span>
+            <span>筌띾뜃而? ${new Date(item.endAt || Date.now()).toLocaleString("ko-KR")}</span>
+          </div>
+          <div class="auction-action-buttons">
+            <button type="button" class="details-btn" data-auction-id="${item.id}">?怨멸쉭癰귣떯由?/button>
+          </div>
+        </article>
+      `
+    )
+    .join("");
+}
